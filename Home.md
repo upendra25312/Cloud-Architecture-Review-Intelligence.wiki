@@ -1,1 +1,79 @@
-Welcome to the Cloud-Architecture-Review-Intelligence wiki!
+# Cloud Architecture Review Intelligence (CARI) — Implementation Wiki
+
+Welcome to the implementation guide for the **Cloud Architecture Review Intelligence** solution built on Azure AI Foundry Agents API.
+
+---
+
+## Architecture Overview
+
+| Layer | Technology | Notes |
+|-------|-----------|-------|
+| Frontend | Next.js → Azure Static Web Apps (Free) | Same UI/UX as existing site |
+| API | 22 Azure Functions on Consumption Y1 | Zero fixed cost |
+| AI Review | Azure AI Foundry Agents API (gpt-4.1-mini) | ~$4–15/month at typical load |
+| Document Extraction | Azure Document Intelligence F0 | Free 500 pages/month |
+| Knowledge Search | Azure AI Search (Free) | Silent fallback semantic → simple |
+| Storage | Azure Blob + Table Storage (LRS) | Job tracking, file storage |
+| Auth | Managed Identity everywhere | Zero API keys in code |
+| IaC | Terraform 1.8 (azurerm + azapi) | Remote state in Azure Blob |
+| CI/CD | GitHub Actions with OIDC | No stored client secrets |
+
+**Budget hard cap: $60 USD/month**
+**Deployment region: East US 2**
+
+---
+
+## Implementation Steps
+
+Follow these steps **in order**. Each step has a gate check before proceeding.
+
+| Step | Title | Estimated Time |
+|------|-------|----------------|
+| [Step 1](Step-1-Infrastructure-Provisioning) | Provision Infrastructure (Terraform) | 2–3 hours |
+| [Step 2](Step-2-GitHub-Actions-Setup) | Configure GitHub Actions OIDC | 30 minutes |
+| [Step 3](Step-3-Code-Migration) | Code Migration (Agents API + Managed Identity) | 1–2 days |
+| [Step 4](Step-4-Foundry-Agent-Setup) | Create Foundry Agent & Knowledge Files | 1 hour |
+| [Step 5](Step-5-Deploy-and-Validate) | Deploy & Validate (38-item scorecard) | 1 day |
+
+---
+
+## Prerequisites
+
+Before starting Step 1, confirm you have:
+
+- [ ] Azure subscription with Owner access
+- [ ] Azure CLI 2.60+ installed and logged in
+- [ ] Terraform 1.8.0+ installed
+- [ ] GitHub CLI (`gh`) authenticated
+- [ ] Node.js 20.x installed
+- [ ] `az account set --subscription <your-subscription-id>`
+
+---
+
+## Key Repository Structure
+
+```
+infrastructure/
+  terraform/           ← IaC for all Azure resources (see Step 1)
+api/
+  src/
+    functions/         ← 22 Azure Functions
+    shared/
+      arb-foundry-agent.js   ← AI review engine (modify in Step 3)
+      arb-search.js          ← AI Search client (modify in Step 3)
+      arb-review-store.js    ← Document extraction (modify in Step 3)
+frontend/              ← Next.js app (deploy in Step 5)
+docs/
+  architecture/
+    foundry agent tools and knowledge/  ← Knowledge files for Foundry Agent (Step 4)
+.github/
+  workflows/           ← CI/CD pipelines (configure in Step 2)
+```
+
+---
+
+## Related Documents
+
+- [Solution Plan](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-foundry-agents-solution-plan.md) — Architecture decisions and cost model
+- [Implementation & Test Guide](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-implementation-test-validation-guide.md) — Full 38-item test scorecard
+- [Terraform Infrastructure](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/tree/main/infrastructure/terraform) — IaC source code
