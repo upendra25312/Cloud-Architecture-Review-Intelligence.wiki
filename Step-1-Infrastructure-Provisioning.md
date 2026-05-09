@@ -2,6 +2,9 @@
 
 > **Time:** 2–3 hours
 > **Gate:** All resources in `rg-arb-review-prod` show `Succeeded` provisioning state
+>
+> **PDCA Cycle 5 status (2026-05-09):** `terraform validate` ✅ `terraform plan` ✅ — 42 resources to create, 0 errors. Ready for `terraform apply`.
+> Subscription: `87cf2b93-5e52-4533-9e6b-7182cd7dbde6` (Visual Studio Enterprise)
 
 Source: [`infrastructure/terraform/`](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/tree/main/infrastructure/terraform)
 
@@ -250,3 +253,20 @@ az functionapp config appsettings list \
 ```
 
 All checks pass? → Proceed to [Step 2](Step-2-GitHub-Actions-Setup)
+
+---
+
+## 1.7 Terraform Fixes Applied (v1.2 — PDCA Cycle 5)
+
+The following provider-compatibility fixes were applied during PDCA Cycle 5 validation (`terraform validate` + `plan`). All fixes are committed to `main`:
+
+| File | Fix |
+|------|-----|
+| `ai_services.tf` | `disable_local_auth` → `local_auth_enabled = false` (azurerm v4 syntax) |
+| `keyvault.tf` | `enable_rbac_authorization` → `rbac_authorization_enabled` (v4 deprecation) |
+| `functions.tf` | Removed `func_kv_secrets_user` from `depends_on` (circular dependency cycle) |
+| `monitoring.tf` | Budget thresholds rounded to whole numbers: `66.7%` → `67%`, `91.7%` → `92%` |
+| `storage.tf` | `storage_account_name` → `storage_account_id` for container resources (v4 deprecation) |
+| `rbac.tf` | GitHub Actions role assignments guarded with `count = var.github_actions_principal_id != "" ? 1 : 0` |
+
+**Terraform state backend:** `starbrevtfstate` storage account in `rg-tf-state` resource group, subscription `87cf2b93-5e52-4533-9e6b-7182cd7dbde6`. Bootstrap completed manually (see Section 1.1). Use `ARM_ACCESS_KEY` environment variable for `terraform init` until the deployer's Storage Blob Data Contributor RBAC role propagates.
