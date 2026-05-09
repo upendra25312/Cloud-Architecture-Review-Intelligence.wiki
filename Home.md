@@ -83,3 +83,4 @@ docs/
 - [Solution Plan](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-foundry-agents-solution-plan.md) — Architecture decisions and cost model
 - [Implementation & Test Guide](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-implementation-test-validation-guide.md) — Full 38-item test scorecard
 - [Terraform Infrastructure](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/tree/main/infrastructure/terraform) — IaC source code
+- [PRD Audit Report v1.1](PRD-Audit-Report) — Expert team audit: 3 Critical findings, 8 Major findings, Pass with Conditions verdict
