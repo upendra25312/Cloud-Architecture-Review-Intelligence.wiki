@@ -2,6 +2,18 @@
 
 > **Time:** 1 hour
 > **Gate:** Agent responds correctly to a test prompt; agent ID stored in Key Vault
+>
+> **PDCA Cycle 5 status (2026-05-09):** ✅ **COMPLETE** — Commit [6dd8c07](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/commit/6dd8c07)
+>
+> **What was done:**
+> - Copied 3 knowledge files from `AzureCheckLists/docs/foundry-knowledge/` to `docs/architecture/foundry agent tools and knowledge/`
+> - Uploaded all 3 files to `starbrevprod01/arb-agent-knowledge` blob container
+> - Created agent `cari-arb-review-agent` on `ai-arb-review-prod.cognitiveservices.azure.com`
+>   - Agent ID: `asst_h2CHcVWbXKrYH3uk3mX80y5z`
+>   - Model: `arb-gpt41mini` (gpt-4.1-mini), Temperature: 0.2, response_format: json_object
+>   - Full `ARB_SYSTEM_PROMPT` (9,199 chars) set as agent instructions
+> - Stored agent ID in `kv-arb-review-prod` as secret `foundry-agent-id`
+> - Gate checks: ✅ KV resolves agent ID, ✅ 3 blob files confirmed, ✅ chat completions respond
 
 ---
 
