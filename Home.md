@@ -72,6 +72,12 @@ docs/
 
 ---
 
+## Product Requirements Document
+
+[**PRD — Cloud Architecture Review Intelligence v1.1**](PRD-Cloud-Architecture-Review-Intelligence) — Full product requirements: personas, functional requirements, AI agent architecture, Computer Vision, Foundry Model Router, AI Evaluation Framework (Evals), cost model, roadmap, risks.
+
+---
+
 ## Related Documents
 
 - [Solution Plan](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-foundry-agents-solution-plan.md) — Architecture decisions and cost model
