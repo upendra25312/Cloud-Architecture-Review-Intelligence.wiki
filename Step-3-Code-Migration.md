@@ -176,7 +176,186 @@ Delete `runViaFoundryAgent()` (~lines 96–148 of `arb-foundry-agent.js`) — de
 
 ---
 
-## 3.7 Gate Check
+## 3.7 Project Workspace — `blobPath` helper + 8 New Functions (v1.2 — NEW)
+
+Add 8 new Azure Functions for project management. These bring the total from 22 → 30 Functions. All use the same Managed Identity pattern as existing functions.
+
+### `blobPath` helper — add to `arb-review-store.js`
+
+```javascript
+function blobPath(projectId, reviewId, artifact) {
+  const prefix = projectId || 'unassigned';
+  const paths = {
+    'upload':      `${prefix}/${reviewId}/`,
+    'scorecard':   `${prefix}/reviews/${reviewId}/scorecard.json`,
+    'findings':    `${prefix}/reviews/${reviewId}/findings.json`,
+    'evidence':    `${prefix}/reviews/${reviewId}/evidence-map.json`,
+    'vision':      `${prefix}/reviews/${reviewId}/vision-analysis.json`,
+    'export-pdf':  `${prefix}/exports/${reviewId}-${Date.now()}-review.pdf`,
+    'export-xlsx': `${prefix}/exports/${reviewId}-${Date.now()}-findings.xlsx`,
+    'export-zip':  `${prefix}/project-export-${Date.now()}.zip`,
+  };
+  return paths[artifact] || `${prefix}/reviews/${reviewId}/${artifact}`;
+}
+module.exports.blobPath = blobPath;
+```
+
+Update every existing blob write in `arb-review-store.js` and `arbRunAgentReview.js` to use `blobPath(projectId, reviewId, artifact)` instead of flat blob names.
+
+---
+
+### `arbCreateProject` — `POST /api/projects`
+
+```javascript
+const { TableClient } = require('@azure/data-tables');
+const { DefaultAzureCredential } = require('@azure/identity');
+const { monotonicFactory } = require('ulid');
+const ulid = monotonicFactory();
+
+const projectsClient = new TableClient(
+  process.env.STORAGE_ACCOUNT_URL, 'arbprojects', new DefaultAzureCredential());
+
+module.exports = async function (context, req) {
+  const userId  = req.headers['x-ms-client-principal-id'] || 'anon';
+  const { name, customerName, description = '', reviewFramework = 'azure',
+          targetRegions = [], tags = [] } = req.body || {};
+
+  if (!name || !customerName)
+    return context.res = { status: 400, body: { error: 'name and customerName required' } };
+
+  const projectId = ulid();
+  const now = new Date().toISOString();
+  await projectsClient.createEntity({
+    partitionKey: userId, rowKey: projectId,
+    name, customerName, description, reviewFramework,
+    targetRegions: JSON.stringify(targetRegions),
+    tags: JSON.stringify(tags),
+    status: 'active',
+    reviewCount: 0, lastReviewedAt: null,
+    blobPrefix: projectId, createdAt: now, updatedAt: now
+  });
+
+  context.res = { status: 201, body: { projectId, blobPrefix: projectId, createdAt: now } };
+};
+```
+
+---
+
+### `arbListProjects` — `GET /api/projects`
+
+```javascript
+module.exports = async function (context, req) {
+  const userId = req.headers['x-ms-client-principal-id'] || 'anon';
+  const projects = [];
+  for await (const entity of projectsClient.listEntities({
+    queryOptions: { filter: `PartitionKey eq '${userId}' and status ne 'archived'` }
+  })) {
+    projects.push(entity);
+  }
+  // Sort newest-first by ULID (lexicographic = chronological)
+  projects.sort((a, b) => b.rowKey.localeCompare(a.rowKey));
+  context.res = { status: 200, body: { projects } };
+};
+```
+
+---
+
+### `arbGetProject` — `GET /api/projects/{id}`
+
+```javascript
+module.exports = async function (context, req) {
+  const userId    = req.headers['x-ms-client-principal-id'] || 'anon';
+  const projectId = context.bindingData.id;
+  try {
+    const project = await projectsClient.getEntity(userId, projectId);
+    // Query reviews for this project from arbreviews table (scan by projectId column)
+    const reviewsClient = new TableClient(
+      process.env.STORAGE_ACCOUNT_URL, 'arbreviews', new DefaultAzureCredential());
+    const reviews = [];
+    for await (const r of reviewsClient.listEntities({
+      queryOptions: { filter: `projectId eq '${projectId}'` }
+    })) reviews.push(r);
+    context.res = { status: 200, body: { ...project, reviews } };
+  } catch (e) {
+    if (e.statusCode === 404) return context.res = { status: 404, body: { error: 'not found' } };
+    throw e;
+  }
+};
+```
+
+---
+
+### `arbExportProject` — `GET /api/projects/{id}/export`
+
+The ZIP is assembled and streamed to blob storage first, then the function returns a redirect to a time-limited SAS URL. This pattern handles large projects (10+ reviews) without hitting the 512 MB Function memory limit.
+
+```javascript
+const { BlobServiceClient } = require('@azure/storage-blob');
+const archiver = require('archiver');
+
+module.exports = async function (context, req) {
+  const userId    = req.headers['x-ms-client-principal-id'] || 'anon';
+  const projectId = context.bindingData.id;
+  const cred      = new DefaultAzureCredential();
+
+  const blobService = new BlobServiceClient(process.env.STORAGE_ACCOUNT_URL, cred);
+  const container   = blobService.getContainerClient('arb-outputfiles');
+  const zipName     = `${projectId}/project-export-${Date.now()}.zip`;
+  const zipBlob     = container.getBlockBlobClient(zipName);
+
+  // Stream ZIP to blob
+  const archive = archiver('zip', { zlib: { level: 6 } });
+  const { PassThrough } = require('stream');
+  const passThrough = new PassThrough();
+  archive.pipe(passThrough);
+
+  for await (const blob of container.listBlobsFlat({ prefix: `${projectId}/reviews/` })) {
+    const download = await container.getBlobClient(blob.name).download();
+    archive.append(download.readableStreamBody, { name: blob.name });
+  }
+  await archive.finalize();
+  await zipBlob.uploadStream(passThrough);
+
+  // Return 1-hour SAS redirect
+  const sasUrl = await zipBlob.generateSasUrl({
+    permissions: BlobSASPermissions.parse('r'),
+    expiresOn: new Date(Date.now() + 3600 * 1000)
+  });
+  context.res = { status: 302, headers: { Location: sasUrl }, body: null };
+};
+```
+
+---
+
+### `arbShareProject` — `POST /api/projects/{id}/share`
+
+```javascript
+const { generateBlobSASQueryParameters, ContainerSASPermissions,
+        StorageSharedKeyCredential } = require('@azure/storage-blob');
+
+module.exports = async function (context, req) {
+  const projectId = context.bindingData.id;
+  // 7-day read-only SAS scoped to projectId prefix
+  const sasUrl = `${process.env.STORAGE_ACCOUNT_URL}/arb-outputfiles?` +
+    generateBlobSASQueryParameters({
+      containerName: 'arb-outputfiles',
+      permissions: ContainerSASPermissions.parse('rl'),  // read + list
+      blobName: `${projectId}/`,                         // prefix scope
+      expiresOn: new Date(Date.now() + 7 * 24 * 3600 * 1000)
+    }, new StorageSharedKeyCredential(
+      process.env.STORAGE_ACCOUNT_NAME,
+      process.env.STORAGE_ACCOUNT_KEY   // read from Key Vault reference
+    )).toString();
+
+  context.res = { status: 200, body: { shareUrl: sasUrl, expiresInDays: 7 } };
+};
+```
+
+> **Note:** `arbUpdateProject` and `arbDeleteProject` follow the same Table Storage `mergeEntity` / status-update pattern as the existing review state transitions. `arbListProjectReviews` uses a prefix query on `arbreviews` filtered by `projectId`. These are straightforward and omitted for brevity.
+
+---
+
+## 3.9 Gate Check
 
 ```bash
 # Zero API keys in source
@@ -188,6 +367,24 @@ cd api && npm test -- --ci --coverage
 
 # Build succeeds
 npm run build --if-present
+
+# arbprojects table exists
+az storage table exists \
+  --account-name <storage-account-name> \
+  --name arbprojects --auth-mode login
+# Expected: { "exists": true }
+
+# arb-outputfiles container exists
+az storage container exists \
+  --account-name <storage-account-name> \
+  --name arb-outputfiles --auth-mode login
+# Expected: { "exists": true }
+
+# Verify 30 functions registered after deploy
+az functionapp function list \
+  --name func-arb-review-api --resource-group rg-arb-review-prod \
+  --query "length(@)" -o tsv
+# Expected: 30
 ```
 
 All checks pass? → Proceed to [Step 4](Step-4-Foundry-Agent-Setup)

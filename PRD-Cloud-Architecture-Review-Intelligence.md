@@ -5,7 +5,7 @@
 **Authors:** Architecture & Product Leadership Team  
 **Last Updated:** 2026-05-09  
 **GitHub Repo:** [Cloud-Architecture-Review-Intelligence](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence)  
-**Change Log:** v1.2 — Incorporates all findings from [PRD Audit Report v1.1](PRD-Audit-Report): 3 Critical fixes (C-01 Vision IaC, C-02 Model Router preview risk, C-03 rule count 14→16), 8 Major fixes (M-01 RBAC clarification, M-02 gpt-4.5-preview pricing/exclusion, M-03 auth architecture, M-04 SVG Vision handling, M-05 eval corpus 50+ fixtures, M-06 Guardrail 6, M-07 adoption KPIs, M-08 PDF export spec), plus: Admin Dashboard (Section 6.8, FR-DASH-001..010), Rate Limiting (Section 6.9, FR-RATE-001..007), Reviewer Notes on Findings without state transition (FR-FIND-015..018, PATCH `/api/reviews/{id}/findings/{findingId}/note`), User Authentication Architecture (Section 9.10, FR-AUTH-001..005), and Future Multi-Cloud Review design (Section 6.10, FR-MULTI-001..006: separate Foundry agents per cloud provider with provider-specific MCP Server and vector store).
+**Change Log:** v1.2 — Incorporates all findings from [PRD Audit Report v1.1](PRD-Audit-Report): 3 Critical fixes (C-01 Vision IaC, C-02 Model Router preview risk, C-03 rule count 14→16), 8 Major fixes (M-01 RBAC clarification, M-02 gpt-4.5-preview pricing/exclusion, M-03 auth architecture, M-04 SVG Vision handling, M-05 eval corpus 50+ fixtures, M-06 Guardrail 6, M-07 adoption KPIs, M-08 PDF export spec), plus: Admin Dashboard (Section 6.8, FR-DASH-001..010), Rate Limiting (Section 6.9, FR-RATE-001..007), Reviewer Notes on Findings without state transition (FR-FIND-015..018, PATCH `/api/reviews/{id}/findings/{findingId}/note`), User Authentication Architecture (Section 9.10, FR-AUTH-001..005), Future Multi-Cloud Review design (Section 6.10, FR-MULTI-001..006: separate Foundry agents per cloud provider with provider-specific MCP Server and vector store), and **Project Workspace** (Section 6.11, FR-PROJ-001..015): first-class project entity with `arbprojects` Table Storage table, project-prefixed blob storage (`{projectId}/...`), 8 new project management Functions (22 → 30 total), full-project ZIP export, and read-only SAS share links.
 
 ---
 
@@ -27,6 +27,7 @@
    - 6.8 Admin Dashboard (NEW v1.2)
    - 6.9 Rate Limiting (NEW v1.2)
    - 6.10 Future: Multi-Cloud Review
+   - 6.11 Project Workspace (NEW v1.2)
 7. [Non-Functional Requirements](#7-non-functional-requirements)
 8. [AI Agent Architecture](#8-ai-agent-architecture)
 9. [Security & Compliance Requirements](#9-security--compliance-requirements)
@@ -611,6 +612,114 @@ See the architectural trade-off analysis in the design documentation for the ful
 
 ---
 
+### 6.11 Project Workspace (v1.2 — NEW)
+
+A **Project** is the top-level organizing entity in CARI. It groups all reviews, uploaded documents, output artifacts, and audit records for a single customer engagement under one named workspace. This solves the "flat blob" problem: without projects, all review artifacts land in a single unstructured container, making per-customer lifecycle management (bulk export, sharing, archival, deletion) impossible without scanning every object.
+
+**Design decisions:**
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| Project ID format | ULID (26-char, time-sortable, URL-safe) | Natural chronological sort; no UUID scrambling; safe in blob prefix and URL path |
+| Blob prefix | `{projectId}/` directly as the blob name prefix | No extra mapping table; prefix = projectId is the single source of truth |
+| Storage | New `arbprojects` Table Storage table (4th table, $0 additional) | Consistent with existing pattern; zero fixed cost |
+| Function count | +8 new Functions (22 → 30 total) | Each project endpoint is its own Function for independent scaling and RBAC |
+| ZIP export strategy | Stream to blob first, return redirect URL | Avoids the 512 MB Function memory cap on large multi-review projects |
+| Backward compatibility | Reviews without `projectId` use `unassigned/{reviewId}/` prefix | No migration of existing records; new reviews opt-in |
+| SAS share | Time-limited read-only SAS scoped to `{projectId}/` prefix | Enables partner sharing without auth system changes |
+| Lifecycle | ZIP exports auto-deleted after 7 days via blob lifecycle policy | Prevents accumulation; projects themselves are retained 90 days |
+
+**Blob structure (both containers):**
+
+```
+arb-inputfiles/                          ← uploaded source documents
+  {projectId}/
+    {reviewId}/
+      {originalFilename}.pdf
+      {originalFilename}.docx
+      {originalFilename}.png
+
+arb-outputfiles/                         ← generated artifacts
+  {projectId}/
+    reviews/
+      {reviewId}/
+        scorecard.json
+        findings.json
+        evidence-map.json
+        vision-analysis.json
+    exports/
+      {reviewId}-{timestamp}-review.pdf
+      {reviewId}-{timestamp}-findings.xlsx
+      {reviewId}-{timestamp}-findings.csv
+    project-export-{timestamp}.zip       ← full project archive (auto-delete 7 days)
+```
+
+**`arbprojects` Table Storage schema:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `PartitionKey` | string | userId (Entra Object ID) — scopes list queries to owner |
+| `RowKey` | string | projectId (ULID) — time-sortable, URL-safe |
+| `name` | string | Display name, e.g., "Contoso Azure Migration 2026" |
+| `customerName` | string | Customer / engagement name |
+| `description` | string | Optional freeform description |
+| `reviewFramework` | string | `azure` \| `aws` \| `gcp` (default: `azure`) |
+| `targetRegions` | string | JSON array, e.g., `["eastus2"]` |
+| `status` | string | `active` \| `completed` \| `archived` |
+| `reviewCount` | number | Denormalized — updated on every review completion (O(1) list query) |
+| `lastReviewedAt` | string | ISO datetime of most recent review completion |
+| `blobPrefix` | string | Always equals `projectId` — stored for explicit contract clarity |
+| `createdAt` | string | ISO datetime |
+| `updatedAt` | string | ISO datetime |
+| `tags` | string | JSON array, e.g., `["migration","greenfield"]` |
+
+**New API Endpoints (8 Functions):**
+
+| Method | Path | Function | Description |
+|--------|------|----------|-------------|
+| POST | `/api/projects` | `arbCreateProject` | Create new project; returns projectId (ULID) |
+| GET | `/api/projects` | `arbListProjects` | List user's projects, paginated, sorted newest-first |
+| GET | `/api/projects/{id}` | `arbGetProject` | Project details + all reviews + aggregate domain scores |
+| PATCH | `/api/projects/{id}` | `arbUpdateProject` | Update name, description, status, tags |
+| DELETE | `/api/projects/{id}` | `arbDeleteProject` | Soft-delete (status → `archived`); optional blob cleanup flag |
+| GET | `/api/projects/{id}/reviews` | `arbListProjectReviews` | Paginated list of reviews within project |
+| GET | `/api/projects/{id}/export` | `arbExportProject` | Stream ZIP of all project artifacts to blob; return redirect URL |
+| POST | `/api/projects/{id}/share` | `arbShareProject` | Generate time-limited (7-day) read-only SAS URL for `{projectId}/` prefix |
+
+**`blobPath` helper (added to `arb-review-store.js`):**
+
+```javascript
+function blobPath(projectId, reviewId, artifact) {
+  const prefix = projectId || `unassigned`;
+  if (artifact === 'upload') return `${prefix}/${reviewId}/`;
+  if (artifact === 'scorecard') return `${prefix}/reviews/${reviewId}/scorecard.json`;
+  if (artifact === 'findings') return `${prefix}/reviews/${reviewId}/findings.json`;
+  if (artifact === 'export-pdf') return `${prefix}/exports/${reviewId}-${Date.now()}-review.pdf`;
+  if (artifact === 'export-zip') return `${prefix}/project-export-${Date.now()}.zip`;
+  return `${prefix}/reviews/${reviewId}/${artifact}`;
+}
+```
+
+| ID | Requirement | Priority | Notes |
+|----|-------------|----------|-------|
+| FR-PROJ-001 | System SHALL maintain a `arbprojects` Table Storage table as the authoritative project registry | P0 | 4th table alongside `arbreviews`, `arbjobs`, `arbquota` |
+| FR-PROJ-002 | Project IDs SHALL be ULIDs (Universally Unique Lexicographically Sortable Identifiers) — 26-char, time-ordered, URL-safe | P0 | Natural sort = creation order; no collision risk; safe in blob names and URL paths |
+| FR-PROJ-003 | All blob objects for a project SHALL be stored under the prefix `{projectId}/` in both `arb-inputfiles` and `arb-outputfiles` containers | P0 | Prefix IS the projectId — no separate mapping required |
+| FR-PROJ-004 | System SHALL provide `POST /api/projects` to create a new project; request body: `{ name, customerName, description?, reviewFramework?, targetRegions?, tags? }` | P0 | Returns `{ projectId, blobPrefix, createdAt }` |
+| FR-PROJ-005 | System SHALL provide `GET /api/projects` to list the authenticated user's projects, sorted newest-first, with pagination (cursor-based using ULID continuation token) | P0 | Returns `{ projects[], nextCursor }` |
+| FR-PROJ-006 | System SHALL provide `GET /api/projects/{id}` returning project metadata, all review summaries within the project, and aggregate domain scores computed across all accepted findings | P1 | Aggregate scores: O(n reviews) scan at query time; cache in project record if > 20 reviews |
+| FR-PROJ-007 | System SHALL provide `PATCH /api/projects/{id}` to update `name`, `description`, `status`, `tags`, and `targetRegions`; ETag-based optimistic concurrency | P0 | Cannot change `reviewFramework` after first review is created |
+| FR-PROJ-008 | System SHALL provide `DELETE /api/projects/{id}` to soft-delete (set `status: archived`) with an optional `?purgeBlobs=true` flag that permanently deletes all blobs under the project prefix | P1 | Purge is irreversible — requires explicit confirmation flag in request body |
+| FR-PROJ-009 | System SHALL provide `GET /api/projects/{id}/reviews` returning paginated review records within the project, sorted by `createdAt` descending | P1 | Supports filter params: `?status=completed`, `?domain=Security` |
+| FR-PROJ-010 | System SHALL provide `GET /api/projects/{id}/export` that streams a ZIP archive of all project artifacts (all review scorecards, findings, exports) to `arb-outputfiles/{projectId}/project-export-{timestamp}.zip`, then returns a redirect (302) to a time-limited (1-hour) SAS read URL | P1 | Streaming to blob avoids 512 MB Function memory limit; large projects (10+ reviews) complete without timeout |
+| FR-PROJ-011 | System SHALL provide `POST /api/projects/{id}/share` returning a 7-day read-only SAS URL scoped to the `{projectId}/` prefix of `arb-outputfiles` | P2 | Enables partner sharing without requiring Entra ID; URL is single-use for download |
+| FR-PROJ-012 | Review creation (`POST /api/arb/start` or equivalent) SHALL accept an optional `projectId` field; if omitted, the review SHALL be stored under prefix `unassigned/{reviewId}/` for backward compatibility | P0 | No breaking change to existing integrations |
+| FR-PROJ-013 | `arbprojects` `reviewCount` and `lastReviewedAt` fields SHALL be updated atomically (via Table Storage Merge) on every review completion | P0 | Denormalization enables O(1) project list queries without scanning review records |
+| FR-PROJ-014 | ZIP export blobs (`project-export-*.zip`) SHALL be auto-deleted after 7 days via Azure Blob Storage lifecycle management policy | P1 | Storage cost governance; prevents accumulation of large archives |
+| FR-PROJ-015 | Project metadata SHALL be included in all export artifacts (JSON, PDF, Excel) in the `projectContext` header block: projectId, projectName, customerName, reviewFramework, targetRegions | P0 | ARB submission traceability |
+
+---
+
 ## 7. Non-Functional Requirements
 
 ### 7.1 Performance
@@ -690,16 +799,17 @@ graph TB
         UI[Next.js App<br/>East US 2]
     end
 
-    subgraph API["API Layer — Azure Functions Consumption Y1 (22 Functions)"]
+    subgraph API["API Layer — Azure Functions Consumption Y1 (30 Functions)"]
         Upload[Upload Function]
         Review[Review Trigger Function]
         Poll[Status Poll Function]
         Findings[Findings CRUD Functions]
         Export[Export Functions]
+        Projects[Project Management Functions<br/>arbCreateProject · arbListProjects<br/>arbGetProject · arbUpdateProject<br/>arbDeleteProject · arbListProjectReviews<br/>arbExportProject · arbShareProject]
     end
 
     subgraph AIFoundry["Azure AI Foundry Project — proj-arb-review-prod"]
-        ModelRouter[Model Router<br/>Intelligent LLM dispatch<br/>gpt-4.1-mini · gpt-4.1 · gpt-4.5-preview]
+        ModelRouter[Model Router<br/>Intelligent LLM dispatch<br/>gpt-4.1-mini · gpt-4.1]
         Agent[cari-arb-review-agent<br/>Foundry Agents API]
         VectorStore[Vector Store<br/>rubrics · runtime-guidance<br/>output-schema]
         Embedding[text-embedding-3-large<br/>120K TPM]
@@ -714,8 +824,8 @@ graph TB
     end
 
     subgraph Storage["Storage — starbrevprod01"]
-        Blob[Blob Storage<br/>arb-inputfiles<br/>arb-agent-knowledge]
-        Tables[Table Storage<br/>arbreviews<br/>arbjobs<br/>arbquota]
+        Blob[Blob Storage<br/>arb-inputfiles/{projectId}/<br/>arb-outputfiles/{projectId}/<br/>arb-agent-knowledge]
+        Tables[Table Storage<br/>arbreviews · arbjobs<br/>arbquota · arbprojects]
     end
 
     subgraph Search["Azure AI Search (Free)"]
@@ -1315,20 +1425,23 @@ The following free-tier choices are load-bearing cost decisions. Any upgrade req
 
 ---
 
-### Phase 2 — Q2 2026: Review UX & Service Intelligence
+### Phase 2 — Q2 2026: Project Workspace + Review UX & Service Intelligence
 
-**Goal:** Simplify the review initiation experience, introduce structured service-level inputs, and deliver the region + cost + checklist matrix.
+**Goal:** Introduce first-class project workspaces for per-engagement organization, simplify the review initiation experience, introduce structured service-level inputs, and deliver the region + cost + checklist matrix.
 
 **Key Deliverables:**
-- Review UX simplification: guided review wizard replacing free-form upload — step 1: project metadata, step 2: service scope, step 3: document upload, step 4: review
+- **Project Workspace** (Section 6.11): `arbprojects` Table Storage table, project-prefixed blob storage (`{projectId}/` in both `arb-inputfiles` and `arb-outputfiles`), 8 new project management Functions (22 → 30), full-project ZIP export streamed to blob, 7-day read-only SAS share links
+- Review UX simplification: guided review wizard replacing free-form upload — step 1: project selection/creation, step 2: service scope, step 3: document upload, step 4: review
 - Scoped service list input: architect specifies Azure services in scope before review begins; review rules and AI agent are scoped to selected services only
 - Region + cost + checklist matrix: per-service availability lookup (grounded in T3 Microsoft Learn), pricing tier validation, and applicable WAF/CAF checklist items per service
 - Service-level assumptions capture: structured fields for recording assumptions (BCDR scope, SLA tier, compliance posture, DR strategy)
 - Improved export formatting: structured PDF with cover page, scorecard table, findings by domain, assumption log, and reviewer sign-off block
-- Playwright E2E test suite expansion to cover guided wizard flow
+- Playwright E2E test suite expansion to cover guided wizard flow and project workspace
 
 **Engineering Notes:**
-- Service scope list is stored in project metadata (Table Storage) and passed as a structured field to the Foundry agent user message
+- Project workspace uses ULID as projectId; blob prefix = projectId (no mapping table)
+- ZIP export streams to blob before returning redirect URL — avoids 512 MB Function memory cap
+- Service scope list is stored in project metadata (`arbprojects` Table Storage) and passed as a structured field to the Foundry agent user message
 - Region availability data is sourced via `microsoft_docs_search` MCP call at review initiation with a 24-hour cache in Table Storage
 - The guided wizard is a Next.js multi-step form — all state managed client-side until review submission
 
@@ -1528,6 +1641,11 @@ The following items are explicitly **out of scope** for CARI in the current road
 | **Eval / Evaluation** | A structured test that measures AI model or system output quality against a defined criterion — types include groundedness, relevance, similarity, F1, and custom evaluators |
 | **Groundedness** | An eval metric measuring whether a finding's claims are directly supported by the retrieved evidence (T1/T2/T3) rather than relying on parametric knowledge (T4) |
 | **Visual Evidence** | The structured JSON output of Azure AI Vision analysis on a customer-uploaded diagram — stored alongside text evidence and passed to the Foundry agent as `visualEvidence[]` in the review user message |
+| **Project Workspace** | A named container in CARI that groups all reviews, uploaded documents, output artifacts, and audit records for a single customer engagement; identified by a ULID that also serves as the blob storage prefix |
+| **ULID** | Universally Unique Lexicographically Sortable Identifier — a 26-character, time-ordered, URL-safe ID used as the projectId; provides natural chronological sort order and is safe to embed in blob names and URL paths |
+| **Blob Prefix** | A virtual folder path in Azure Blob Storage formed by embedding `{projectId}/` at the start of every blob name within a project — enables O(1) listing, scoped SAS tokens, and atomic delete of all project blobs |
+| **SAS URL (Project Share)** | A time-limited (7-day), read-only Shared Access Signature URL scoped to a project's blob prefix — enables external sharing (e.g., with alliance partners) without requiring Entra ID authentication |
+| **ZIP Export** | A full project archive streamed to `arb-outputfiles/{projectId}/project-export-{timestamp}.zip` containing all review scorecards, findings JSON, and export PDFs; auto-deleted after 7 days via blob lifecycle policy |
 
 ---
 

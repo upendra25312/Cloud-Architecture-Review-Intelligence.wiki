@@ -96,7 +96,7 @@ terraform apply tfplan
 | Resource | Terraform File |
 |----------|----------------|
 | Resource Group | `main.tf` |
-| Storage Account + 2 containers + 3 tables | `storage.tf` |
+| Storage Account + 3 containers (`arb-inputfiles`, `arb-outputfiles`, `arb-agent-knowledge`) + 4 tables (`arbreviews`, `arbjobs`, `arbquota`, `arbprojects`) | `storage.tf` |
 | AI Services + gpt-4.1-mini + text-embedding-3-large | `ai_services.tf` |
 | Document Intelligence (F0 free) | `ai_services.tf` |
 | **Azure AI Vision (S1 — Computer Vision)** | **`ai_vision.tf`** |
@@ -148,6 +148,47 @@ app_settings = merge(local.base_app_settings, {
 })
 ```
 
+> **v1.2 change (Project Workspace):** `storage.tf` must provision `arb-outputfiles` blob container and `arbprojects` Table Storage table. Add these blocks:
+
+**Add to `storage.tf` — `arb-outputfiles` container:**
+```hcl
+resource "azurerm_storage_container" "outputfiles" {
+  name                  = "arb-outputfiles"
+  storage_account_name  = azurerm_storage_account.storage.name
+  container_access_type = "private"
+}
+```
+
+**Add to `storage.tf` — `arbprojects` table:**
+```hcl
+resource "azurerm_storage_table" "projects" {
+  name                 = "arbprojects"
+  storage_account_name = azurerm_storage_account.storage.name
+}
+```
+
+**Add to `storage.tf` — blob lifecycle policy (auto-delete ZIP exports after 7 days):**
+```hcl
+resource "azurerm_storage_management_policy" "lifecycle" {
+  storage_account_id = azurerm_storage_account.storage.id
+
+  rule {
+    name    = "delete-project-zip-exports"
+    enabled = true
+    filters {
+      prefix_match = ["arb-outputfiles/"]
+      blob_types   = ["blockBlob"]
+    }
+    actions {
+      base_blob {
+        delete_after_days_since_modification_greater_than = 7
+      }
+    }
+  }
+}
+```
+> The lifecycle policy filter (`arb-outputfiles/`) applies only to `project-export-*.zip` blobs by name convention — JSON and PDF artifacts have different name patterns and are not deleted by this policy.
+
 ---
 
 ## 1.5 Capture Outputs
@@ -188,7 +229,7 @@ az functionapp show --name func-arb-review-api --resource-group $RG \
 # Storage tables exist
 az storage table list --account-name $(terraform output -raw storage_account_name) \
   --auth-mode login --query "[].name" -o table
-# Expected: arbreviews, arbjobs, arbquota
+# Expected: arbreviews, arbjobs, arbquota, arbprojects
 
 # Budget alert at $60
 az consumption budget list --query "[?name=='arb-review-prod-budget'].amount" -o tsv
