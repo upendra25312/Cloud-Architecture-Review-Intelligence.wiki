@@ -5,7 +5,7 @@
 **Authors:** Architecture & Product Leadership Team  
 **Last Updated:** 2026-05-09  
 **GitHub Repo:** [Cloud-Architecture-Review-Intelligence](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence)  
-**Change Log:** v1.2 — Incorporates all findings from [PRD Audit Report v1.1](PRD-Audit-Report): 3 Critical fixes (C-01 Vision IaC, C-02 Model Router preview risk, C-03 rule count 14→16), 8 Major fixes (M-01 RBAC clarification, M-02 gpt-4.5-preview pricing/exclusion, M-03 auth architecture, M-04 SVG Vision handling, M-05 eval corpus 50+ fixtures, M-06 Guardrail 6, M-07 adoption KPIs, M-08 PDF export spec), plus Admin Dashboard (Section 6.9) and Rate Limiting (Section 6.10) requirements.
+**Change Log:** v1.2 — Incorporates all findings from [PRD Audit Report v1.1](PRD-Audit-Report): 3 Critical fixes (C-01 Vision IaC, C-02 Model Router preview risk, C-03 rule count 14→16), 8 Major fixes (M-01 RBAC clarification, M-02 gpt-4.5-preview pricing/exclusion, M-03 auth architecture, M-04 SVG Vision handling, M-05 eval corpus 50+ fixtures, M-06 Guardrail 6, M-07 adoption KPIs, M-08 PDF export spec), plus: Admin Dashboard (Section 6.8, FR-DASH-001..010), Rate Limiting (Section 6.9, FR-RATE-001..007), Reviewer Notes on Findings without state transition (FR-FIND-015..018, PATCH `/api/reviews/{id}/findings/{findingId}/note`), User Authentication Architecture (Section 9.10, FR-AUTH-001..005), and Future Multi-Cloud Review design (Section 6.10, FR-MULTI-001..006: separate Foundry agents per cloud provider with provider-specific MCP Server and vector store).
 
 ---
 
