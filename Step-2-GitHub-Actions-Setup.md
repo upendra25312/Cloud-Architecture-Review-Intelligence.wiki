@@ -2,6 +2,27 @@
 
 > **Time:** 30 minutes
 > **Gate:** Terraform plan workflow completes via OIDC (no client secrets in logs)
+>
+> **PDCA Cycle 5 status (2026-05-09):** ✅ **COMPLETE** — OIDC login verified, Terraform plan passes (run [25603566116](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/actions/runs/25603566116))
+>
+> **Service Principal:** `sp-cari-github-actions`
+> - `CLIENT_ID` = `b15823a8-01b3-4ef7-b29f-ebc5c09bba7b`
+> - `OBJECT_ID` = `a91473bc-2b47-46a2-8515-c30e73040589`
+> - `TENANT_ID` = `5f51e0e9-4a52-494f-8068-27a3527967de`
+>
+> **Federated credentials (3):** `github-main` (refs/heads/main), `github-pr` (pull_request), `github-env-production` (environment:production)
+>
+> **RBAC roles assigned to SP:**
+> - Contributor on `rg-arb-review-prod`
+> - Storage Blob Data Contributor on `starbrevtfstate` (rg-tf-state)
+> - Reader on `rg-tf-state` (for role assignment state refresh)
+> - Website Contributor on `func-arb-review-api`
+> - Contributor on `swa-arb-review-prod`
+> - Key Vault Secrets User on `kv-arb-review-prod`
+>
+> **GitHub Secrets set (7):** `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `NEXT_PUBLIC_API_URL`, `AZURE_STATIC_WEB_APPS_API_TOKEN`, `ALERT_EMAIL`, `GH_ACTIONS_PRINCIPAL_ID`
+>
+> **Note:** GitHub reserves the `GITHUB_` prefix — secret is named `GH_ACTIONS_PRINCIPAL_ID` (workflow updated accordingly)
 
 ---
 
@@ -51,7 +72,16 @@ az ad app federated-credential create --id "$CLIENT_ID" --parameters "{
   \"issuer\": \"https://token.actions.githubusercontent.com\",
   \"subject\": \"repo:${REPO}:pull_request\",
   \"audiences\": [\"api://AzureADTokenExchange\"]}"
+
+# Deployment environment (required when workflow uses environment: production)
+az ad app federated-credential create --id "$CLIENT_ID" --parameters "{
+  \"name\": \"github-env-production\",
+  \"issuer\": \"https://token.actions.githubusercontent.com\",
+  \"subject\": \"repo:${REPO}:environment:production\",
+  \"audiences\": [\"api://AzureADTokenExchange\"]}"
 ```
+
+> **Important:** When a GitHub Actions job uses `environment: production`, the OIDC token subject becomes `repo:{owner}/{repo}:environment:production`, not `ref:refs/heads/main`. All three federated credentials are required.
 
 ---
 
@@ -78,7 +108,8 @@ gh secret set NEXT_PUBLIC_API_URL --body "https://func-arb-review-api.azurewebsi
 gh secret set AZURE_STATIC_WEB_APPS_API_TOKEN \
   --body "$(cd infrastructure/terraform && terraform output -raw static_web_app_deploy_token)" --repo $REPO
 gh secret set ALERT_EMAIL --body "upendra25312@gmail.com" --repo $REPO
-gh secret set GITHUB_ACTIONS_PRINCIPAL_ID --body "$OBJECT_ID" --repo $REPO
+# NOTE: GITHUB_ prefix is reserved — use GH_ACTIONS_PRINCIPAL_ID
+gh secret set GH_ACTIONS_PRINCIPAL_ID --body "$OBJECT_ID" --repo $REPO
 ```
 
 | Secret | Value |
@@ -89,8 +120,7 @@ gh secret set GITHUB_ACTIONS_PRINCIPAL_ID --body "$OBJECT_ID" --repo $REPO
 | `NEXT_PUBLIC_API_URL` | `https://func-arb-review-api.azurewebsites.net` |
 | `AZURE_STATIC_WEB_APPS_API_TOKEN` | From `terraform output -raw static_web_app_deploy_token` |
 | `ALERT_EMAIL` | `upendra25312@gmail.com` |
-| `GITHUB_ACTIONS_PRINCIPAL_ID` | SP object ID |
-| `STAGING_URL` | Leave blank initially |
+| `GH_ACTIONS_PRINCIPAL_ID` | SP object ID (GITHUB_ prefix is reserved by GitHub) |
 
 ---
 
