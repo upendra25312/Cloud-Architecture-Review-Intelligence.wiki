@@ -3,8 +3,21 @@
 > **Time:** 2–3 hours
 > **Gate:** All resources in `rg-arb-review-prod` show `Succeeded` provisioning state
 >
-> **PDCA Cycle 5 status (2026-05-09):** `terraform validate` ✅ `terraform plan` ✅ — 42 resources to create, 0 errors. Ready for `terraform apply`.
+> **PDCA Cycle 5 status (2026-05-09):** `terraform apply` ✅ **COMPLETE** — All resources in `rg-arb-review-prod`, gate checks passed.
 > Subscription: `87cf2b93-5e52-4533-9e6b-7182cd7dbde6` (Visual Studio Enterprise)
+>
+> **Terraform outputs (save these for Steps 2–5):**
+> - `function_app_name` = `func-arb-review-api`
+> - `function_app_url` = `https://func-arb-review-api.azurewebsites.net`
+> - `function_app_mi_principal_id` = `0ad367b3-2961-475b-9f14-61e28ca394b6`
+> - `ai_services_endpoint` = `https://ai-arb-review-prod.cognitiveservices.azure.com/`
+> - `foundry_project_endpoint` = `https://proj-arb-review-prod.eastus2.api.azureml.ms`
+> - `search_endpoint` = `https://srch-arb-review-prod.search.windows.net`
+> - `key_vault_uri` = `https://kv-arb-review-prod.vault.azure.net/`
+> - `doc_intel_endpoint` = `https://di-arb-review-prod-ff8f6.cognitiveservices.azure.com/`
+> - `static_web_app_url` = `https://red-coast-0b2d8700f.7.azurestaticapps.net`
+> - `storage_account_name` = `starbrevprod01`
+> - `vision_endpoint` = `https://vision-arb-review-prod-684f1.cognitiveservices.azure.com/`
 
 Source: [`infrastructure/terraform/`](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/tree/main/infrastructure/terraform)
 
