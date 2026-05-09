@@ -2,6 +2,20 @@
 
 > **Time:** 1–2 days
 > **Gate:** Unit tests pass; zero API keys in source; `npm run build` succeeds
+>
+> **PDCA Cycle 5 status (2026-05-09):** ✅ **COMPLETE** — Commit [8e0f267](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/commit/8e0f267)
+>
+> **What was done:**
+> - Copied 45 Azure Functions from `AzureCheckLists/api/` to `api/`
+> - Switched ALL Azure service auth to `DefaultAzureCredential` (zero API keys in source)
+>   - `arb-foundry-agent.js`: Bearer token replaces `api-key` header
+>   - `arb-search.js`: Bearer token for Azure AI Search
+>   - `arb-vision-service.js`: Bearer token replaces `Ocp-Apim-Subscription-Key`
+>   - `storage.js` / `table-storage.js`: MI when `AZURE_STORAGE_ACCOUNT_NAME` set, Azurite fallback locally
+>   - `copilot.js`: Bearer token replaces `api-key` header
+> - Added 8 new project management functions (`arbCreate/List/Get/Update/Delete/ListReviews/Export/ShareProject`)
+> - Gate checks passed: 17/17 unit tests ✅, zero API key grep matches ✅
+> - Source already had: `parseSeverity("Critical")` support, `buildFallbackAgentReview` with `criticalBlocker: false`, Table Storage job tracking in `arbRunAgentReview.js`
 
 Three files need changes: switch from API-key auth and Chat Completions to **Managed Identity + Foundry Agents API**.
 
