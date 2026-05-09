@@ -12,6 +12,7 @@ Welcome to the implementation guide for the **Cloud Architecture Review Intellig
 | API | 22 Azure Functions on Consumption Y1 | Zero fixed cost |
 | AI Review | Azure AI Foundry Agents API (gpt-4.1-mini) | ~$4–15/month at typical load |
 | Document Extraction | Azure Document Intelligence F0 | Free 500 pages/month |
+| Diagram Analysis | Azure AI Vision S1 | Free 5,000 transactions/month |
 | Knowledge Search | Azure AI Search (Free) | Silent fallback semantic → simple |
 | Storage | Azure Blob + Table Storage (LRS) | Job tracking, file storage |
 | Auth | Managed Identity everywhere | Zero API keys in code |
@@ -74,7 +75,7 @@ docs/
 
 ## Product Requirements Document
 
-[**PRD — Cloud Architecture Review Intelligence v1.1**](PRD-Cloud-Architecture-Review-Intelligence) — Full product requirements: personas, functional requirements, AI agent architecture, Computer Vision, Foundry Model Router, AI Evaluation Framework (Evals), cost model, roadmap, risks.
+[**PRD — Cloud Architecture Review Intelligence v1.2**](PRD-Cloud-Architecture-Review-Intelligence) — Full product requirements: personas, functional requirements, AI agent architecture, Computer Vision, Foundry Model Router, AI Evaluation Framework (Evals), cost model, roadmap, risks. v1.2 incorporates all audit findings: C-01 Vision IaC, C-02 Model Router preview risk, C-03 rule count fix (16 rules), Admin Dashboard, Rate Limiting, auth architecture, PDF export spec, expanded eval corpus.
 
 ---
 

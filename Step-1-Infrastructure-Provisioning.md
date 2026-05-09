@@ -99,13 +99,54 @@ terraform apply tfplan
 | Storage Account + 2 containers + 3 tables | `storage.tf` |
 | AI Services + gpt-4.1-mini + text-embedding-3-large | `ai_services.tf` |
 | Document Intelligence (F0 free) | `ai_services.tf` |
+| **Azure AI Vision (S1 — Computer Vision)** | **`ai_vision.tf`** |
 | AI Foundry Hub + Project | `foundry.tf` |
 | Azure AI Search (Free) | `search.tf` |
 | Key Vault | `keyvault.tf` |
 | Log Analytics + App Insights + Budget alerts | `monitoring.tf` |
 | Azure Functions Consumption Y1 | `functions.tf` |
 | Static Web App (Free) | `static_web.tf` |
-| 10 RBAC assignments | `rbac.tf` |
+| **8 RBAC assignments** (includes Vision Cognitive Services User) | `rbac.tf` |
+
+> **v1.2 change (C-01):** `ai_vision.tf` provisions `azurerm_cognitive_account` with `kind = "ComputerVision"` and `sku_name = "S1"`. The Function App Managed Identity receives `Cognitive Services User` role on this resource. Free tier provides 5,000 image analysis transactions/month — sufficient for expected review volume.
+
+**`ai_vision.tf` resource definition:**
+```hcl
+resource "azurerm_cognitive_account" "vision" {
+  name                = "vision-${var.prefix}-${var.env}"
+  resource_group_name = azurerm_resource_group.rg.name
+  location            = var.location
+  kind                = "ComputerVision"
+  sku_name            = "S1"
+
+  identity {
+    type = "SystemAssigned"
+  }
+
+  tags = local.common_tags
+}
+
+output "vision_endpoint" {
+  value = azurerm_cognitive_account.vision.endpoint
+}
+```
+
+Add to `rbac.tf`:
+```hcl
+resource "azurerm_role_assignment" "func_vision_user" {
+  scope                = azurerm_cognitive_account.vision.id
+  role_definition_name = "Cognitive Services User"
+  principal_id         = azurerm_linux_function_app.func.identity[0].principal_id
+}
+```
+
+Add `vision_endpoint` to the Function App environment settings in `functions.tf`:
+```hcl
+app_settings = merge(local.base_app_settings, {
+  AZURE_VISION_ENDPOINT = azurerm_cognitive_account.vision.endpoint
+  # ... existing settings ...
+})
+```
 
 ---
 
@@ -126,6 +167,7 @@ Save these for Steps 2–4:
 | `foundry_project_name` | Step 4 agent setup |
 | `search_endpoint` | AZURE_SEARCH_ENDPOINT |
 | `key_vault_uri` | KEY_VAULT_URI |
+| `vision_endpoint` | AZURE_VISION_ENDPOINT |
 
 ---
 
@@ -152,10 +194,18 @@ az storage table list --account-name $(terraform output -raw storage_account_nam
 az consumption budget list --query "[?name=='arb-review-prod-budget'].amount" -o tsv
 # Expected: 60
 
-# Function App MI has 7 RBAC roles
+# Function App MI has 8 RBAC roles (Storage Blob Data Contributor, Storage Table Data Contributor,
+# Cognitive Services OpenAI User, Search Index Data Contributor, Key Vault Secrets User,
+# Cognitive Services User [DocInt], Cognitive Services User [Vision], + GitHub Actions Contributor)
 FUNC_MI=$(terraform output -raw function_app_mi_principal_id)
 az role assignment list --assignee "$FUNC_MI" --query "[].roleDefinitionName" -o table
-# Expected: 7 roles
+# Expected: 8 roles
+
+# Azure AI Vision endpoint is configured
+az functionapp config appsettings list \
+  --name func-arb-review-api --resource-group $RG \
+  --query "[?name=='AZURE_VISION_ENDPOINT'].value" -o tsv
+# Expected: https://vision-arb-review-prod.cognitiveservices.azure.com/
 ```
 
 All checks pass? → Proceed to [Step 2](Step-2-GitHub-Actions-Setup)

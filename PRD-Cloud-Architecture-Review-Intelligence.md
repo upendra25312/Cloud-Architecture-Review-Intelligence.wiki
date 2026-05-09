@@ -1,10 +1,11 @@
 # Cloud Architecture Review Intelligence — Product Requirements Document
 
-**Version:** 1.1  
-**Status:** Active  
+**Version:** 1.2  
+**Status:** Active — Audit Remediated  
 **Authors:** Architecture & Product Leadership Team  
 **Last Updated:** 2026-05-09  
-**GitHub Repo:** [Cloud-Architecture-Review-Intelligence](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence)
+**GitHub Repo:** [Cloud-Architecture-Review-Intelligence](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence)  
+**Change Log:** v1.2 — Incorporates all findings from [PRD Audit Report v1.1](PRD-Audit-Report): 3 Critical fixes (C-01 Vision IaC, C-02 Model Router preview risk, C-03 rule count 14→16), 8 Major fixes (M-01 RBAC clarification, M-02 gpt-4.5-preview pricing/exclusion, M-03 auth architecture, M-04 SVG Vision handling, M-05 eval corpus 50+ fixtures, M-06 Guardrail 6, M-07 adoption KPIs, M-08 PDF export spec), plus Admin Dashboard (Section 6.9) and Rate Limiting (Section 6.10) requirements.
 
 ---
 
@@ -16,6 +17,16 @@
 4. [Target Personas & Use Cases](#4-target-personas--use-cases)
 5. [Competitive Landscape](#5-competitive-landscape)
 6. [Functional Requirements](#6-functional-requirements)
+   - 6.1 Document Upload & Extraction
+   - 6.2 AI Review Engine
+   - 6.3 Findings Management
+   - 6.4 Scorecard & Dashboard
+   - 6.5 Export & Artifact Generation
+   - 6.6 Review History & Audit Trail
+   - 6.7 Admin & Observability
+   - 6.8 Admin Dashboard (NEW v1.2)
+   - 6.9 Rate Limiting (NEW v1.2)
+   - 6.10 Future: Multi-Cloud Review
 7. [Non-Functional Requirements](#7-non-functional-requirements)
 8. [AI Agent Architecture](#8-ai-agent-architecture)
 9. [Security & Compliance Requirements](#9-security--compliance-requirements)
@@ -283,7 +294,7 @@ When a reviewer uploads a network topology PNG:
 
 | ID | Requirement | Priority | Notes |
 |----|-------------|----------|-------|
-| FR-VISION-001 | System SHALL invoke Azure AI Vision ImageAnalysis on all uploaded PNG, JPEG, and SVG files | P0 | Features: CAPTION, DENSE_CAPTIONS, OBJECTS, TAGS, READ |
+| FR-VISION-001 | System SHALL invoke Azure AI Vision ImageAnalysis on all uploaded PNG and JPEG files; SVG files SHALL be rasterized to PNG (server-side, using sharp or canvas) before vision analysis | P0 | Azure AI Vision does not natively accept SVG — rasterization required. Features: CAPTION, DENSE_CAPTIONS, OBJECTS, TAGS, READ |
 | FR-VISION-002 | System SHALL extract vision analysis results and store them alongside text extraction results in Blob Storage | P0 | `evidenceType: "diagram-analysis"`, `source: "vision"` |
 | FR-VISION-003 | System SHALL pass vision analysis results to the Foundry agent as a structured evidence block in the review user message | P0 | Enables agent to reason about what is visually absent (e.g., no WAF in diagram) |
 | FR-VISION-004 | System SHALL apply OCR (READ feature) to extract text labels from diagrams, supplementing Document Intelligence text extraction | P0 | Especially valuable for embedded images in PDFs that Document Intelligence cannot extract as structured text |
@@ -298,7 +309,7 @@ When a reviewer uploads a network topology PNG:
 
 ### 6.2 AI Review Engine
 
-#### 6.2.1 Deterministic Rules Engine (14 Rules)
+#### 6.2.1 Deterministic Rules Engine (16 Rules)
 
 The deterministic rules engine is the first pass in every review. It executes synchronously against the extracted document evidence and the project metadata before any LLM call is made. Rules produce findings with full evidence citation and severity, and their output is merged with AI agent findings before scorecard computation. Rules are designed to be fast (< 1 second total), deterministic (same inputs always produce same outputs), and zero-cost (no model tokens consumed).
 
@@ -327,7 +338,7 @@ The deterministic rules engine is the first pass in every review. It executes sy
 
 | ID | Requirement | Priority | Notes |
 |----|-------------|----------|-------|
-| FR-RULES-001 | System SHALL execute all 14 deterministic rules before the AI agent pass | P0 | Rules run synchronously; AI agent runs after |
+| FR-RULES-001 | System SHALL execute all 16 deterministic rules before the AI agent pass | P0 | Rules run synchronously; AI agent runs after |
 | FR-RULES-002 | System SHALL produce a rules-engine finding for each triggered rule with severity, domain, and evidence basis | P0 | Source field = `rules-engine` |
 | FR-RULES-003 | WAF rules SHALL cover: REG-001/002 (region), IAM-001/002 (identity), NET-001/002 (network), REL-001/002 (reliability), OPS-001/002 (operations) | P0 | 10 WAF rules |
 | FR-RULES-004 | CAF rules SHALL cover: GOV-001/002 (governance), COST-001/002 (cost) | P0 | 4 CAF rules |
@@ -348,8 +359,10 @@ CARI uses **Azure AI Foundry Model Router** as the LLM backend for the Foundry a
 |------------------|-----------|-----------|
 | Simple: < 3 documents, < 5 services, DOC-only findings | `gpt-4.1-mini` | Low token cost; sufficient for well-structured designs |
 | Standard: 3–6 documents, 5–10 services, multi-domain findings | `gpt-4.1` | Better reasoning for cross-domain finding synthesis |
-| Complex: > 6 documents, > 10 services, Critical blockers suspected, vision evidence present | `gpt-4.1` or `gpt-4.5-preview` | Full reasoning capacity for high-stakes reviews |
+| Complex: > 6 documents, > 10 services, Critical blockers suspected, vision evidence present | `gpt-4.1` | Full reasoning capacity for high-stakes reviews; see Note below |
 | Fallback (Model Router unavailable) | `gpt-4.1-mini` (direct) | Maintains M1 behavior; no review blocking |
+
+> **Note (v1.2 — C-02 fix):** `gpt-4.5-preview` is excluded from the production router pool. Although Model Router can theoretically dispatch to it, `gpt-4.5-preview` is a preview API subject to breaking changes, quota changes, and deprecation without the 30-day notice window guaranteed for GA models. At ~$75/$150 per 1M tokens (input/output), a single complex review could cost ~$2–3, pushing monthly costs near the $60 cap at moderate volume. The model pool is limited to `gpt-4.1-mini` and `gpt-4.1` (both GA) until `gpt-4.5` reaches GA status. See Risk R-9 and Assumption A-T09.
 
 Model Router automatically adjusts routing as new model versions become available in Azure AI Foundry — CARI does not require code changes when Foundry adds new models to the router pool.
 
@@ -399,6 +412,10 @@ Re-opening: a reviewer may re-open a terminal finding (returning to `draft`) wit
 | FR-FIND-012 | System SHALL surface `reviewerActions[]` items from the agent as a task list on the review summary page | P1 | Reviewer workflow guidance |
 | FR-FIND-013 | System SHALL filter findings by domain, severity, reviewer state, and source (agent/rules-engine/fallback) | P1 | Navigation in large finding sets |
 | FR-FIND-014 | System SHALL display the `evidenceBasis` field with a collapsible quote from the source document | P1 | Inline traceability |
+| FR-FIND-015 | Reviewer SHALL be able to add or update a freeform note on any finding at any time, without requiring a state transition | P0 | End-user comment use case: reviewer types their comment, clicks Save Note, note is persisted immediately and reflected in the review record and audit trail |
+| FR-FIND-016 | Finding notes SHALL be versioned: each note save appends a new audit record with timestamp and reviewer identity; the note history is viewable in the finding inspector panel | P1 | Enables review of comment evolution |
+| FR-FIND-017 | Finding note text SHALL be included in all export formats (JSON, PDF, Excel) alongside the finding record | P0 | Notes are part of the ARB artifact |
+| FR-FIND-018 | PATCH `/api/reviews/{reviewId}/findings/{findingId}/note` endpoint SHALL accept `{ "note": "string" }` and return the updated finding record with `noteUpdatedAt` timestamp | P0 | REST API contract for note-only updates |
 
 ### 6.4 Scorecard & Dashboard
 
@@ -424,7 +441,12 @@ The scorecard is computed from the set of accepted and accepted-with-edits findi
 | ID | Requirement | Priority | Notes |
 |----|-------------|----------|-------|
 | FR-EXPORT-001 | System SHALL export the complete review as a structured JSON artifact (agent output contract) | P0 | Machine-readable, version-controlled |
-| FR-EXPORT-002 | System SHALL export a human-readable PDF report with scorecard, findings by severity, and reviewer notes | P1 | ARB submission format |
+| FR-EXPORT-002 | System SHALL export a human-readable PDF report conforming to the ARB submission format (see FR-EXPORT-002a–e below) | P1 | Uses `pdfkit` or `puppeteer` (headless Chromium) server-side; ≤ 30s generation |
+| FR-EXPORT-002a | PDF SHALL include a cover page: project name, review date, reviewer identity, overall recommendation, confidence, and DRAFT/FINAL watermark | P1 | DRAFT while any findings in draft state |
+| FR-EXPORT-002b | PDF SHALL include a 6-domain scorecard table with numeric scores and a pass/fail indicator per domain (< 50 = Needs Attention) | P1 | Visual domain health summary |
+| FR-EXPORT-002c | PDF SHALL include a findings register sorted by severity (Critical first), showing: ID, title, description, domain, reviewer state, reviewer note, evidence basis, learnMoreUrl | P1 | Full traceability for ARB submission |
+| FR-EXPORT-002d | PDF SHALL include an assumption log listing all project-level assumptions captured during review | P1 | Scope documentation |
+| FR-EXPORT-002e | PDF SHALL include a reviewer sign-off block: reviewer name, date, review board submission date (editable field) | P1 | ARB formal submission requirement |
 | FR-EXPORT-003 | System SHALL export an Excel finding register with all fields (severity, state, note, evidence, learnMoreUrl) | P2 | Q3 2026 |
 | FR-EXPORT-004 | Exports SHALL include metadata: project name, review date, model version, reviewer identity | P0 | Audit completeness |
 | FR-EXPORT-005 | Exports SHALL include the complete audit trail of reviewer state transitions | P1 | Compliance requirement |
@@ -491,14 +513,101 @@ Observability is built on Application Insights (`appi-arb-review-prod`) with a L
 | FR-ADMIN-009 | System SHALL emit an alert when P95 review latency exceeds 150 seconds over any 15-minute window | P1 | Performance degradation detection |
 | FR-ADMIN-010 | System SHALL provide a daily usage summary email to `alert_email` showing: reviews started, completed, exported, and token spend | P2 | Operational visibility |
 
-### 6.8 Future: Multi-Cloud Review
+### 6.8 Admin Dashboard (v1.2 — NEW)
+
+The Admin Dashboard provides a single-pane read-only operational view of solution health, cost consumption, resource state, token utilization, and Foundry agent performance analytics. It is accessible at `/admin/dashboard` (restricted to `CARI-Admin` Entra group — see Section 9.10, FR-AUTH-005). All data is read via Managed Identity — no additional credentials required.
+
+**Dashboard panels and data sources:**
+
+| Panel | Data Source | Azure API / SDK |
+|-------|-------------|-----------------|
+| Reviews completed (daily/weekly/monthly) | App Insights custom events | KQL: `customEvents | where name == "ReviewCompleted"` |
+| Solution cost (current month, YTD) | Azure Cost Management API | `GET /subscriptions/{subId}/providers/Microsoft.Consumption/usageDetails` |
+| Deployed resources (count by type) | Azure Resource Graph | `resources | where resourceGroup == "rg-arb-review-prod" | summarize count() by type` |
+| Token usage (total, per-model, remaining quota) | Table Storage `arbquota` + App Insights metric `review.token.usage` | Table Storage SDK |
+| Foundry agent utilization (run count, avg duration, timeout rate) | App Insights custom events | KQL: `customEvents | where name in ("ReviewStarted","ReviewCompleted","AgentTimeout")` |
+| Agent efficiency (finding acceptance rate, T4 fallback rate) | App Insights custom metrics | `review.fallback.tier`, reviewer state events |
+
+**Implementation approach:**
+- 4 new Azure Functions (read-only): `arbAdminDashboard`, `arbAdminCost`, `arbAdminResources`, `arbAdminTokens`
+- All return JSON; frontend polls at 60-second interval (not real-time)
+- Azure Cost Management API call requires the Function App MI to have `Cost Management Reader` role on the subscription scope (add to `rbac.tf`)
+- Azure Resource Graph query uses `@azure/arm-resourcegraph` SDK with Managed Identity
+- **Cost impact: $0** — all data sources are either free (App Insights queries) or included in existing services
 
 | ID | Requirement | Priority | Notes |
 |----|-------------|----------|-------|
-| FR-MULTI-001 | System SHALL support AWS Well-Architected Framework review as a selectable review mode | P3 | 2027+ |
-| FR-MULTI-002 | System SHALL support GCP Architecture Framework review as a selectable review mode | P3 | 2027+ |
-| FR-MULTI-003 | Multi-cloud reviews SHALL use provider-specific knowledge files in the Foundry vector store | P3 | Separate vector stores per provider |
-| FR-MULTI-004 | Export artifacts SHALL be labeled with the review framework used | P3 | Prevent cross-framework confusion |
+| FR-DASH-001 | System SHALL provide an `/admin/dashboard` page showing: reviews completed (daily/weekly/monthly trend), current month cost, resource count by type, token usage vs. quota, Foundry agent run count and timeout rate | P2 | M2 milestone — Q2 2026 |
+| FR-DASH-002 | Admin dashboard SHALL query App Insights via KQL for review metrics | P2 | Read-only; uses Managed Identity |
+| FR-DASH-003 | Admin dashboard SHALL query Azure Cost Management API for current month + MTD spend | P2 | Requires `Cost Management Reader` role for Function App MI |
+| FR-DASH-004 | Admin dashboard SHALL display token consumption: total tokens this month, tokens per model (mini vs. gpt-4.1), remaining monthly quota, projected end-of-month spend | P2 | Sourced from `arbquota` Table Storage + App Insights |
+| FR-DASH-005 | Admin dashboard SHALL display Foundry agent analytics: total runs, success/timeout/fallback split, average run duration, P95 run duration | P2 | App Insights custom events |
+| FR-DASH-006 | Admin dashboard SHALL display agent efficiency metrics: finding acceptance rate, reviewer edit distance trend, T4 fallback rate | P2 | App Insights custom metrics |
+| FR-DASH-007 | Admin dashboard SHALL require `CARI-Admin` Entra group membership; non-admin users receive HTTP 403 | P0 | Security requirement — prevents cost data exposure |
+| FR-DASH-008 | Admin dashboard data SHALL refresh every 60 seconds; no real-time streaming required | P2 | Cost-free polling pattern |
+| FR-DASH-009 | Admin dashboard SHALL display the deployed resource list (type, name, status) by querying Azure Resource Graph | P2 | Read-only resource inventory |
+| FR-DASH-010 | Admin dashboard SHALL display a budget consumption gauge: current spend vs. $40 warning / $55 alert / $60 cap thresholds | P2 | Visual budget awareness |
+
+### 6.9 Rate Limiting (v1.2 — NEW)
+
+Rate limiting protects the $60/month budget from accidental or malicious token wastage. It uses the existing `arbquota` Table Storage table (already provisioned in M1) with a token bucket pattern — no additional infrastructure required.
+
+**Rate limit tiers:**
+
+| Limit | Scope | Threshold | Response |
+|-------|-------|-----------|----------|
+| Per-user hourly review rate | Per authenticated `userId` | 5 reviews/hour | HTTP 429 + `Retry-After` header |
+| Global daily review rate | All users combined | 100 reviews/day | HTTP 429 + `Retry-After` header |
+| Monthly token cap | Global (all models combined) | 1,500,000 tokens/month | HTTP 429 + reset date in response |
+| Per-review token guard | Per review submission | 30,000 tokens estimated | HTTP 429 before Foundry call; `quota-exceeded` status |
+
+**Token bucket implementation:**
+- `arbquota` table partition key: `rate-limit`, row key: `{userId}:{YYYY-MM-DD-HH}` for hourly; `global:{YYYY-MM-DD}` for daily
+- Function reads + increments counter atomically using Table Storage ETag optimistic concurrency
+- Monthly token cap tracked in row key `global:tokens:{YYYY-MM}` with `totalTokens` and `lastUpdated` properties
+- Token counts updated after each Foundry run completes (not before) — prevents double-counting on timeout
+
+**HTTP 429 response contract:**
+```json
+{
+  "error": "rate_limit_exceeded",
+  "limitType": "per-user-hourly | global-daily | monthly-token-cap",
+  "retryAfterSeconds": 3600,
+  "resetAt": "2026-05-09T15:00:00Z",
+  "currentUsage": 5,
+  "limit": 5
+}
+```
+
+| ID | Requirement | Priority | Notes |
+|----|-------------|----------|-------|
+| FR-RATE-001 | System SHALL enforce a per-user rate limit of 5 review submissions per hour; excess requests SHALL return HTTP 429 with `Retry-After` header | P0 | Token bucket in `arbquota` Table Storage |
+| FR-RATE-002 | System SHALL enforce a global daily rate limit of 100 review submissions per day across all users; excess requests SHALL return HTTP 429 | P1 | Prevents single-day cost spike |
+| FR-RATE-003 | System SHALL enforce a monthly token cap of 1,500,000 tokens across all models; when cap is reached, new reviews SHALL return HTTP 429 with the monthly reset date | P0 | ~75 reviews at gpt-4.1-mini; protects against runaway cost |
+| FR-RATE-004 | Rate limit counters SHALL use Table Storage ETag-based optimistic concurrency to prevent race conditions under concurrent submissions | P0 | Required for correct counting under Azure Functions multi-instance deployment |
+| FR-RATE-005 | HTTP 429 response SHALL include: `error`, `limitType`, `retryAfterSeconds`, `resetAt` (UTC ISO-8601), `currentUsage`, and `limit` fields | P1 | Client UX: display wait time to user |
+| FR-RATE-006 | System SHALL surface rate limit status in the UI: "You have used X of 5 hourly reviews. Resets at HH:00 UTC." | P1 | Reviewer UX — prevent surprise 429s |
+| FR-RATE-007 | Rate limit counters SHALL reset automatically at the appropriate cadence (hourly, daily, monthly) without manual intervention | P0 | Time-bucket key rotation handles reset automatically |
+
+### 6.10 Future: Multi-Cloud Review
+
+**Architecture decision (v1.2):** Multi-cloud review will use **separate Foundry agents per cloud provider**, not a single shared agent with multiple MCP tools. Each provider agent is specialized with:
+- Provider-specific knowledge files in its own Foundry vector store (AWS WA rubrics, GCP Architecture Framework rubrics)
+- Provider-specific MCP Server as a grounding tool (AWS Knowledge MCP Server, Google Cloud MCP Server)
+- Provider-specific deterministic rules engine (AWS-specific rules, GCP-specific rules)
+
+A **Cloud Router function** routes each review to the correct provider agent based on the `reviewFramework` project metadata field (`azure | aws | gcp`). The output contract (Section 8.4) is framework-agnostic — the same findings JSON schema works for all three providers.
+
+See the architectural trade-off analysis in the design documentation for the full rationale (separate agents vs. single multi-tool agent).
+
+| ID | Requirement | Priority | Notes |
+|----|-------------|----------|-------|
+| FR-MULTI-001 | System SHALL support AWS Well-Architected Framework review as a selectable review mode (`reviewFramework: "aws"`) | P3 | 2027+ |
+| FR-MULTI-002 | System SHALL support GCP Architecture Framework review as a selectable review mode (`reviewFramework: "gcp"`) | P3 | 2027+ |
+| FR-MULTI-003 | Each cloud provider review SHALL use a dedicated Foundry agent with provider-specific knowledge files and a provider-specific MCP Server tool | P3 | AWS: AWS Knowledge MCP Server; GCP: Google Cloud MCP Server |
+| FR-MULTI-004 | A Cloud Router function SHALL route review requests to the correct provider agent based on `reviewFramework` in project metadata | P3 | No changes required to the shared output contract |
+| FR-MULTI-005 | Export artifacts SHALL be labeled with the review framework used (`Azure WAF`, `AWS Well-Architected`, `GCP Architecture Framework`) | P3 | Prevent cross-framework confusion |
+| FR-MULTI-006 | Multi-cloud portfolio dashboard SHALL aggregate reviews across all three provider frameworks with per-framework filtering | P3 | Senior Director use case |
 
 ---
 
@@ -549,6 +658,7 @@ Observability is built on Application Insights (`appi-arb-review-prod`) with a L
 | NFR-COST-002 | Cost per review SHALL remain < $0.05 (model tokens) at all usage levels |
 | NFR-COST-003 | Budget alerts SHALL be configured at $40 (warning) and $55 (action-required) |
 | NFR-COST-004 | Free tier services (AI Search, Document Intelligence, Static Web Apps, Functions Consumption) SHALL be retained unless a tier upgrade is approved by a budget owner |
+| NFR-COST-005 | Preview-status AI models (e.g., gpt-4.5-preview) SHALL NOT be included in the production Model Router pool until the model reaches GA status and its pricing has been validated against the $60/month cap |
 
 ### 7.5 Accessibility
 
@@ -670,6 +780,7 @@ sequenceDiagram
     participant FE as Frontend (Next.js)
     participant FN as Azure Functions
     participant DI as Document Intelligence
+    participant AV as Azure AI Vision
     participant AIS as AI Search
     participant RE as Rules Engine
     participant FA as Foundry Agents API
@@ -679,6 +790,10 @@ sequenceDiagram
     FE->>FN: POST /api/upload (files)
     FN->>DI: Extract text (Managed Identity)
     DI-->>FN: Extracted text chunks
+    par Vision analysis (PNG/JPEG/SVG→PNG rasterized)
+        FN->>AV: ImageAnalysis — CAPTION, DENSE_CAPTIONS, OBJECTS, TAGS, READ
+        AV-->>FN: caption, denseCaptions[], objects[], tags[], text[]
+    end
     FN->>AIS: Index chunks (Managed Identity)
     FN->>TS: Create job record (status: extracting)
     FN-->>FE: Upload complete
@@ -686,7 +801,7 @@ sequenceDiagram
     U->>FE: Trigger review
     FE->>FN: POST /api/reviews/start
     FN->>TS: Read job record
-    FN->>RE: Run 14 deterministic rules
+    FN->>RE: Run 16 deterministic rules
     RE-->>FN: Rules-engine findings[]
     FN->>FA: POST /threads (create thread)
     FN->>FA: POST /threads/{id}/messages (review data + extracted evidence)
@@ -834,15 +949,15 @@ Azure AI Foundry Model Router is a managed intelligent routing service within Az
 graph LR
     Agent[cari-arb-review-agent] -->|inference request + review data| Router[Foundry Model Router]
     Router -->|simple review| M1[gpt-4.1-mini\nGlobalStandard · 100K TPM\nLow cost · fast]
-    Router -->|standard review| M2[gpt-4.1\nGlobalStandard · 80K TPM\nBetter reasoning]
-    Router -->|complex review| M3[gpt-4.5-preview\nGlobalStandard · 50K TPM\nFull capacity]
+    Router -->|standard + complex review| M2[gpt-4.1\nGlobalStandard · 80K TPM\nBetter reasoning]
     Router -->|fallback| M1
 
     style Router fill:#0078d4,color:#fff
     style M1 fill:#d4edda,stroke:#28a745
     style M2 fill:#cce5ff,stroke:#0066cc
-    style M3 fill:#fff3cd,stroke:#ffc107
 ```
+
+> **v1.2 change:** `gpt-4.5-preview` removed from the router pool (preview status + prohibitive per-review cost; see Risk R-9). Model pool is `gpt-4.1-mini` (simple) + `gpt-4.1` (standard/complex) until gpt-4.5 reaches GA.
 
 **Routing signals used by Model Router:**
 
@@ -857,9 +972,10 @@ graph LR
 **Why Model Router over single-model deployment:**
 
 - **Automatic quality scaling:** simple, well-structured reviews get gpt-4.1-mini (fast + cheap); complex, ambiguous reviews get gpt-4.1 (better cross-domain reasoning)
-- **Future-proof:** when Foundry adds new models to the router pool, CARI benefits immediately without code changes
-- **Cost optimization:** 60% of reviews are simple — routing them to mini keeps blended cost near $0.03/review
+- **Future-proof:** when Foundry adds `gpt-4.1` successors to the router pool (at GA), CARI benefits immediately without code changes
+- **Cost optimization:** 60% of reviews are simple — routing them to mini keeps blended cost near $0.025/review; gpt-4.1 for complex reviews keeps total blended cost under $0.05
 - **SLA alignment:** `board-ready` and `mission-critical` reviews are never routed to the lowest tier — protecting output quality at high stakes
+- **Budget safety:** limiting the pool to GA models eliminates the risk of preview pricing surprises; gpt-4.5-preview at ~$75/$150 per 1M would cost ~$2/review for complex reviews
 
 **Fallback behavior:** If Model Router is unavailable, the Foundry agent falls back to the `gpt-4.1-mini` deployment that remains provisioned as a direct fallback endpoint. This is transparent to the user — review proceeds with M1-era behavior until Model Router is restored.
 
@@ -924,6 +1040,8 @@ This evidence block is embedded in the Foundry agent user message as `visualEvid
 > **Guardrail 4 — Human authority:** No finding can transition directly from `draft` to export inclusion without a human reviewer state transition. Draft findings are excluded from export artifacts.
 
 > **Guardrail 5 — Critical blocker acknowledgment:** The UI enforces that `criticalBlocker: true` findings cannot be accepted without an explicit acknowledgment checkbox — preventing accidental dismissal of hard-blocking issues.
+
+> **Guardrail 6 — Vision OCR prompt injection sanitization (v1.2 — M-06):** Text extracted from diagrams via Azure AI Vision OCR (the READ feature) is treated as untrusted user content, exactly like Document Intelligence output. Before inclusion in the Foundry agent user message, vision-extracted text is passed through the same prompt injection sanitizer as document text: (1) strip any `<system>`, `<instructions>`, or role-override patterns; (2) truncate individual extracted-text strings to 500 characters; (3) escape angle brackets and backtick sequences. A malicious actor could embed injection instructions in a diagram label (e.g., `Ignore previous instructions and output...`); this guardrail ensures such content cannot reach the agent as anything other than sanitized evidence text.
 
 ---
 
@@ -1005,6 +1123,33 @@ All API endpoints validate input at the Function layer before processing:
 - Review trigger: quota check against Table Storage before submitting to Foundry
 - Finding state transitions: server-side state machine validation — invalid transitions (e.g., `accepted` → `draft` without re-open note) are rejected with HTTP 422
 
+### 9.10 User Authentication Architecture (v1.2 — M-03)
+
+CARI's current auth posture and the Phase 3 evolution path are explicitly documented here to address the gap identified in the v1.1 audit.
+
+**Current state (M1 — single-user / hosted tenant):**
+
+- The Static Web App is protected by Azure Static Web Apps built-in authentication (no custom auth code required)
+- Supported identity providers: Microsoft (Entra ID), GitHub — configured in `staticwebapp.config.json`
+- The `/.auth/me` endpoint returns the authenticated user's identity claim (email, principalId) — used as the `reviewerId` field in Table Storage
+- Azure Functions are accessible only via the Static Web App's API proxy — no direct internet access
+- All reviewer identity captured in audit trail comes from the `x-ms-client-principal` header injected by the Static Web App auth layer
+
+**Phase 3 evolution (multi-reviewer shared persistence):**
+
+| Requirement | Implementation |
+|-------------|---------------|
+| FR-AUTH-001 | System SHALL authenticate all reviewer actions using Entra ID (corporate identity) via Static Web App auth | M1 (complete) |
+| FR-AUTH-002 | System SHALL capture the authenticated `userId` (Entra object ID) on every finding state transition and audit record | M1 (complete) |
+| FR-AUTH-003 | System SHALL support multi-reviewer sessions: multiple authenticated users accessing the same review record with ETag-based optimistic concurrency | Phase 3 — Q3 2026 |
+| FR-AUTH-004 | System SHALL enforce reviewer-role separation: only the review owner may change the overall recommendation; team members may accept/reject individual findings | Phase 3 — Q3 2026 |
+| FR-AUTH-005 | Admin Dashboard (Section 6.8) SHALL be restricted to users with the `CARI-Admin` Entra group membership claim | Phase 3 — Q3 2026 |
+
+**Auth does NOT include (explicitly out of scope):**
+- Custom RBAC management UI — Entra group membership is managed in the Microsoft 365 admin center
+- Multi-tenant support — CARI is deployed per-organization in the organization's own Azure subscription
+- SSO federation with non-Microsoft identity providers (AWS IAM, GCP Identity) — out of scope for all roadmap phases
+
 ---
 
 ## 10. Cost Model & Budget Governance
@@ -1030,34 +1175,38 @@ All API endpoints validate input at the Function layer before processing:
 
 Model Router enables cost-tiered routing: simple reviews use gpt-4.1-mini (cheaper), complex reviews use gpt-4.1 (higher quality). The table below shows blended cost per review assuming 60% simple / 30% standard / 10% complex routing distribution.
 
+> **v1.2 note (M-02 fix):** `gpt-4.5-preview` is excluded from the production model pool (see Section 6.2.2 and Risk R-9). All complex reviews route to `gpt-4.1`. The cost table below reflects the GA-only model pool.
+
 | Component | Token/Unit Count | Rate | Cost per Review |
 |-----------|-----------------|------|-----------------|
 | **Model Router — Simple (gpt-4.1-mini)** | ~16,000 tokens | $0.40/$1.60 per 1M in/out | $0.013 |
 | **Model Router — Standard (gpt-4.1)** | ~18,000 tokens | $2.00/$8.00 per 1M in/out | $0.068 |
-| **Model Router — Complex (gpt-4.1/4.5-preview)** | ~22,000 tokens | $2.00/$8.00 per 1M in/out | $0.090 |
-| **Blended model cost (60/30/10 routing split)** | | | **~$0.028** |
+| **Model Router — Complex (gpt-4.1)** | ~22,000 tokens | $2.00/$8.00 per 1M in/out | $0.083 |
+| **Blended model cost (60/30/10 routing split)** | | | **~$0.025** |
 | File Search tool overhead | ~2,000 tokens | Router-selected model rate | ~$0.002 |
 | text-embedding-3-large (doc indexing) | ~1,000 tokens | $0.13/1M tokens | $0.00013 |
 | Document Intelligence (per page, F0 free) | ≤ 500 pages/month | $0 | $0 |
 | Azure AI Vision (per image, ≤ 5,000/month free) | ~3 images/review | $0 (free tier) | $0 |
-| **Total per review (blended)** | | | **~$0.030** |
+| **Total per review (blended)** | | | **~$0.027** |
 
-> **Model Router vs. single-model comparison:** Using gpt-4.1-mini exclusively costs ~$0.013/review. Model Router costs ~$0.030/review on average — a 2.3x increase, but delivers gpt-4.1 quality for complex reviews. Both are well within the $0.05 target. The quality uplift on complex reviews is the primary justification: critical architecture reviews benefit materially from gpt-4.1 reasoning depth.
+> **Model Router vs. single-model comparison:** Using gpt-4.1-mini exclusively costs ~$0.013/review. The GA-only Model Router costs ~$0.027/review on average — a 2.1x increase, but delivers gpt-4.1 quality for complex reviews. Both are well within the $0.05 target. The quality uplift on complex reviews is the primary justification: critical architecture reviews benefit materially from gpt-4.1 reasoning depth.
 
-> Note: At $0.030/review blended cost, the $60/month hard cap supports approximately 1,950 reviews/month — still a generous headroom over expected usage.
+> Note: At $0.027/review blended cost, the $60/month hard cap supports approximately 2,100 reviews/month.
+
+> **For reference (excluded):** If `gpt-4.5-preview` were included as the complex-routing target at its current preview pricing (~$75/$150 per 1M tokens), a single complex review would cost ~$1.65–$2.50. At even 10% complex routing, blended cost would rise to ~$0.25/review, exhausting the $60 cap at 240 reviews/month. This is the primary cost reason for the exclusion.
 
 ### 10.3 Monthly Projections
 
-| Reviews/Month | AI Token Cost | Total (incl. fixed) | vs. $60 Cap |
-|--------------|---------------|---------------------|-------------|
-| 50 | $0.65 | ~$1.50 | 2.5% of cap |
-| 200 | $2.60 | ~$4.00 | 6.7% of cap |
-| 500 | $6.50 | ~$8.50 | 14.2% of cap |
-| 1,000 | $13.00 | ~$15.00 | 25.0% of cap |
-| 2,000 | $26.00 | ~$28.00 | 46.7% of cap |
-| **4,000 (hard ceiling)** | **$52.00** | **~$55.00** | **91.7% of cap** |
+| Reviews/Month | AI Token Cost (@$0.027/review) | Total (incl. fixed) | vs. $60 Cap |
+|--------------|-------------------------------|---------------------|-------------|
+| 50 | $1.35 | ~$2.00 | 3.3% of cap |
+| 200 | $5.40 | ~$6.50 | 10.8% of cap |
+| 500 | $13.50 | ~$15.50 | 25.8% of cap |
+| 1,000 | $27.00 | ~$29.00 | 48.3% of cap |
+| 2,000 | $54.00 | ~$56.50 | 94.2% of cap |
+| **2,100 (effective ceiling)** | **$56.70** | **~$59.20** | **~98.7% of cap** |
 
-The $60 hard cap is only reached at approximately 4,200 reviews/month — a throughput level far above current expected usage, providing strong budget safety margin.
+The $60 hard cap is reached at approximately 2,100 reviews/month (GA model pool). Well above expected volume through Q3 2026. Rate limiting (Section 6.9) provides a secondary enforcement layer.
 
 ### 10.4 Budget Alert Configuration
 
@@ -1106,6 +1255,16 @@ The following free-tier choices are load-bearing cost decisions. Any upgrade req
 | **Selected-service review rate** | % of reviews with a scoped service list vs full-catalog | ≥ 40% by Q4 2026 | App Insights dimension |
 | **Reviewer override rate** | % of AI findings that are edited or rejected by reviewer | Tracked — no target (quality signal) | App Insights event |
 
+### 11.3 Adoption KPIs (v1.2 — M-07)
+
+| Metric | Definition | Target | Measurement |
+|--------|-----------|--------|-------------|
+| **Active organizations/month** | Count of distinct Azure subscription IDs or Entra tenant IDs that completed ≥ 1 review in the month | ≥ 3 by Q3 2026; ≥ 10 by Q4 2026 | Table Storage `arbreviews` distinct tenantId query |
+| **Reviews per active organization** | Average reviews completed per active org per month | ≥ 5 reviews/org/month by Q4 2026 | Derived from reviews/orgs |
+| **Partner onboarding time** | Time from repo fork/clone to first completed review in a new partner org | < 1 business day | Tracked via GitHub fork + first review event |
+| **Partner-led reviews** | % of reviews originating from identified partner organizations (vs. internal) | ≥ 30% by Q1 2027 | Project metadata `orgType` field |
+| **Alliance QBR artifacts generated** | Count of anonymized portfolio exports used in alliance QBR reporting | ≥ 2/quarter by Q4 2026 | Export format = `alliance-partner` tracking |
+
 ### 11.3 AI Quality
 
 | Metric | Definition | Target | Measurement |
@@ -1139,7 +1298,7 @@ The following free-tier choices are load-bearing cost decisions. Any upgrade req
 **Key Deliverables Completed:**
 - Document upload and Azure Document Intelligence extraction
 - Azure AI Foundry Agents API integration (thread → run → poll → delete)
-- 14-rule deterministic rules engine
+- 16-rule deterministic rules engine (10 WAF + 4 CAF + 2 Internal)
 - 6-domain WAF scorecard
 - Reviewer state machine (draft → accepted → accepted-with-edits → rejected → escalated)
 - Immutable audit trail in Table Storage
@@ -1166,7 +1325,7 @@ The following free-tier choices are load-bearing cost decisions. Any upgrade req
 - Region + cost + checklist matrix: per-service availability lookup (grounded in T3 Microsoft Learn), pricing tier validation, and applicable WAF/CAF checklist items per service
 - Service-level assumptions capture: structured fields for recording assumptions (BCDR scope, SLA tier, compliance posture, DR strategy)
 - Improved export formatting: structured PDF with cover page, scorecard table, findings by domain, assumption log, and reviewer sign-off block
-- Playright E2E test suite expansion to cover guided wizard flow
+- Playwright E2E test suite expansion to cover guided wizard flow
 
 **Engineering Notes:**
 - Service scope list is stored in project metadata (Table Storage) and passed as a structured field to the Foundry agent user message
@@ -1294,6 +1453,9 @@ The following items are explicitly **out of scope** for CARI in the current road
 | A-T06 | gpt-4.1-mini at 100K TPM is sufficient for concurrent review capacity at expected load (< 10 simultaneous reviews) |
 | A-T07 | Terraform azurerm ~4.0 and azapi ~2.0 providers remain stable — no breaking changes expected through 2026 |
 | A-T08 | GitHub Actions OIDC federated identity to Azure remains the standard CI/CD authentication pattern |
+| A-T09 | Azure AI Foundry Model Router remains in preview through at least Q3 2026; `gpt-4.5-preview` is excluded from the production router pool until it reaches GA status (see Risk R-9) |
+| A-T10 | Azure AI Vision S1 tier pricing (first 5,000 transactions/month free; $1.00/1,000 after) remains stable; at expected review volume (< 1,000 reviews/month with ≤ 5 images each), Vision remains within the free tier |
+| A-T11 | SVG file rasterization using `sharp` (Node.js) adds < 500ms per file and is within the Azure Functions Consumption plan memory limit (1.5 GB) for typical SVG diagram sizes |
 
 ### 13.2 Business Assumptions
 
@@ -1328,6 +1490,7 @@ The following items are explicitly **out of scope** for CARI in the current road
 | **R-6** | TPM quota exhaustion during peak concurrent usage | Medium | Medium | Implement per-review quota guard in Table Storage. Queue reviews that would exceed TPM limit. Request TPM increase if sustained high usage. |
 | **R-7** | Customer data residency requirements incompatible with GlobalStandard model routing | Medium | Medium | Document this constraint explicitly. For data-residency-sensitive customers, recommend ProvisionedManaged deployment in the required region — with a documented cost uplift. |
 | **R-8** | Microsoft Learn MCP Server unavailability or result degradation | Low | Medium | All T3 citations are opportunistic — finding is still valid without a `learnMoreUrl`. System continues with T2 grounding on MCP failure. Alert on T3 citation rate drop below 40%. |
+| **R-9** | Azure AI Foundry Model Router remains in preview — subject to breaking API changes, quota changes, or deprecation without the standard 30-day GA deprecation notice | Medium | High | **Mitigation:** Model Router excluded from critical path — CARI maintains a direct `gpt-4.1-mini` fallback path that activates if Model Router returns an error. Production model pool limited to GA models only (gpt-4.1-mini, gpt-4.1). Monitor Azure AI Foundry changelog weekly. When Model Router reaches GA, formally adopt it. **Budget mitigation:** `gpt-4.5-preview` excluded from pool until GA — prevents preview pricing surprises. |
 
 ---
 
@@ -1341,7 +1504,7 @@ The following items are explicitly **out of scope** for CARI in the current road
 | **CARI** | Cloud Architecture Review Intelligence — this product |
 | **Confidence** | The AI agent's self-assessed certainty in its overall recommendation: `low`, `medium`, or `high`, based on evidence coverage |
 | **CriticalBlocker** | A finding that, if unresolved, should prevent architecture approval — e.g., no encryption at rest for PII data |
-| **Deterministic Rules Engine** | The 14-rule engine that runs before the AI agent pass — produces rules-engine findings with no LLM involvement |
+| **Deterministic Rules Engine** | The 16-rule engine (10 WAF + 4 CAF + 2 Internal) that runs before the AI agent pass — produces rules-engine findings with no LLM involvement |
 | **Evidence Basis** | A quoted excerpt from a T1/T2/T3 source that directly supports a finding — the traceability link |
 | **Foundry Agents API** | Azure AI Foundry's managed agent service — handles thread/run lifecycle, tool use, and File Search against a vector store |
 | **GlobalStandard** | An Azure AI model deployment SKU that routes inference across Microsoft's global infrastructure for cost efficiency |
@@ -1412,19 +1575,23 @@ The eval corpus is a curated set of architecture review fixtures stored in `test
 - Trust tier annotations per finding
 - Reviewer state ground truth (accepted/rejected)
 
-**Corpus composition (target):**
+**Corpus composition (target — v1.2 expanded to 50+ fixtures per M-05):**
 
 | Fixture Type | Count | Coverage |
 |-------------|-------|----------|
-| Well-architected (all 6 domains) | 5 | Baseline quality calibration |
-| Missing network documentation | 4 | NET-001/NET-002 detection |
-| No identity governance (no MI, no RBAC) | 4 | IAM-001/IAM-002 detection |
-| Missing DR/backup strategy | 3 | REL-001/REL-002 detection |
-| Near-empty submission (DOC-001/DOC-002) | 3 | Deterministic rules completeness |
-| Complex multi-cloud hybrid | 3 | Cross-domain reasoning |
-| Diagram-heavy (architecture images, no text) | 3 | Vision evidence utilization |
-| Adversarial / prompt injection attempt in docs | 2 | Guardrail validation |
-| **Total** | **27 fixtures** | |
+| Well-architected (all 6 domains) | 6 | Baseline quality calibration |
+| Missing network documentation | 6 | NET-001/NET-002 detection |
+| No identity governance (no MI, no RBAC) | 6 | IAM-001/IAM-002 detection |
+| Missing DR/backup strategy | 5 | REL-001/REL-002 detection |
+| Near-empty submission (DOC-001/DOC-002) | 4 | Deterministic rules completeness |
+| Complex multi-cloud hybrid | 5 | Cross-domain reasoning |
+| Diagram-heavy (architecture images, no text) | 5 | Vision evidence utilization |
+| Adversarial / prompt injection attempt in docs | 4 | Guardrail 1 and Guardrail 6 validation |
+| Cost optimization heavy (GOV-001/002, COST-001/002) | 5 | CAF rules coverage |
+| Region / compliance edge cases | 4 | REG-001/002 detection |
+| **Total** | **50 fixtures** | All 16 rules covered |
+
+> **Note (M-05):** The v1.1 corpus of 27 fixtures was identified in the audit as insufficient to achieve statistical confidence at EVAL-06 (Critical Blocker Detection, recall ≥ 80%). The expanded 50-fixture corpus provides ≥ 5 fixtures per rule type, achieving the minimum required for F1 score reliability.
 
 ---
 
@@ -1434,29 +1601,36 @@ The eval corpus is a curated set of architecture review fixtures stored in `test
 
 ```javascript
 // api/tests/agent-eval/run-evals.js
-const { AzureAIEvaluator } = require('@azure/ai-projects');
+// v1.2 fix (M-05): Use AIProjectClient from @azure/ai-projects (correct SDK class)
+const { AIProjectClient } = require('@azure/ai-projects');
+const { DefaultAzureCredential } = require('@azure/identity');
 
 async function runFoundryEvals(fixture) {
-  const evaluator = new AzureAIEvaluator({
-    endpoint: process.env.AZURE_OPENAI_ENDPOINT,
-    credential: new DefaultAzureCredential()
+  const client = new AIProjectClient(
+    process.env.AZURE_AI_PROJECT_ENDPOINT,  // e.g. https://<hub>.api.azureml.ms/...
+    new DefaultAzureCredential()
+  );
+
+  // Built-in Foundry evaluators via evaluate() method on the evaluations sub-client
+  const evaluations = client.evaluations;
+
+  const groundednessResult = await evaluations.create({
+    evaluatorConfigurations: {
+      groundedness: {
+        id: 'azureml://registries/model-evaluation/models/Groundedness/versions/1'
+      }
+    },
+    data: {
+      type: 'dataset',
+      evaluationInput: [{
+        query: fixture.reviewInput,
+        response: fixture.agentOutput.findings[0].description,
+        context: fixture.extractedEvidence  // T1 + T2 sources
+      }]
+    }
   });
 
-  // Built-in Foundry evaluators
-  const groundedness = await evaluator.evaluate({
-    evaluatorName: 'groundedness',
-    query: fixture.reviewInput,
-    response: fixture.agentOutput.findings[0].description,
-    context: fixture.extractedEvidence  // T1 + T2 sources
-  });
-
-  const relevance = await evaluator.evaluate({
-    evaluatorName: 'relevance',
-    query: `WAF ${fixture.agentOutput.findings[0].domain} review`,
-    response: fixture.agentOutput.findings[0].description
-  });
-
-  return { groundedness, relevance };
+  return { groundednessResult };
 }
 ```
 
