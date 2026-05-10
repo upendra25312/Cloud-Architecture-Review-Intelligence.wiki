@@ -1322,6 +1322,33 @@ Replace per-user invitations with Entra group-based auto-assignment (implements 
 | FR-AUTH-008 | Finding state-transition endpoints SHALL perform server-side role verification via the `x-ms-client-principal` header decoded role claims | Pilot phase |
 | FR-AUTH-009 | System SHALL provide a mechanism for pilot users to submit structured feedback via GitHub Discussions labelled `cari-pilot-feedback` | Pilot phase |
 
+**Azure RBAC and Entra ID Directory Role Policy (v1.3):**
+
+CARI web app users are granted **no Azure RBAC roles at the subscription or resource group level** and **no Entra ID directory roles**. This is a hard security requirement, not a default.
+
+*Rationale:* CARI users interact exclusively with the web application. Assigning any Azure RBAC role (Reader, Contributor, or higher) would expose storage accounts, Function App internals, Key Vault secrets, and AI service resources — violating least-privilege and creating an unnecessary attack surface.
+
+| User Type | Azure Subscription RBAC | Entra ID Directory Role | Access Enforcement Layer |
+|-----------|------------------------|------------------------|-------------------------|
+| End User (`pilot`) | **None** | **None** | SWA custom role `pilot` via Role Management invitation |
+| ARB Reviewer (`reviewer`) | **None** | **None** | SWA custom role `reviewer` via Role Management invitation |
+| App Admin (`admin`) | **None** | **None** | SWA custom role `admin` via Role Management invitation |
+| Developer (engineering) | Contributor on `rg-arb-review-prod` only | None | GitHub org + Azure RBAC on resource group |
+| Subscription owner (infra) | Owner on subscription | User Administrator (Entra) | Manages infrastructure, invites pilot users |
+
+*Explicit prohibitions:*
+- Do not assign `Reader`, `Contributor`, or `Owner` at subscription scope to any CARI app user
+- Do not assign any Entra ID directory role (`Global Administrator`, `Application Administrator`, `User Administrator`, etc.) to test or app users
+- Do not assign `Key Vault Secrets User` or `Key Vault Secrets Officer` to app users — secrets are retrieved only by the Function App Managed Identity
+
+*Phase 3 evolution:* When Entra app roles (`ARB.User`, `ARB.Reviewer`, `ARB.Admin`) are configured (blocks B-2/B-3), Entra security groups `ARB-Users`, `ARB-Reviewers`, `ARB-Admins` will be assigned to those app roles. This does not change the RBAC policy — it remains application-layer only.
+
+| Req ID | Requirement | Status |
+|--------|------------|--------|
+| FR-AUTH-010 | No CARI web app user SHALL be assigned an Azure RBAC role at subscription scope | Standing policy |
+| FR-AUTH-011 | No CARI web app user SHALL be assigned an Entra ID directory role | Standing policy |
+| FR-AUTH-012 | Azure resource access for review processing SHALL be performed exclusively by the Function App System-assigned Managed Identity | Standing policy |
+
 **Auth does NOT include (explicitly out of scope):**
 - Custom RBAC management UI — Entra group membership is managed in the Microsoft 365 admin center
 - Multi-tenant support — CARI is deployed per-organization in the organization's own Azure subscription

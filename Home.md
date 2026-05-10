@@ -102,6 +102,48 @@ Full role matrix, route access, and evolution path to production Entra groups: [
 
 **Pilot feedback:** Open a [GitHub Discussion](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/discussions) with label `cari-pilot-feedback`.
 
+
+---
+
+## User RBAC and Directory Role Policy
+
+CARI web app users have **no Azure RBAC roles and no Entra ID directory roles**. Access is enforced entirely at the application layer.
+
+**Azure RBAC (subscription level) — all app users:**
+
+| User Type | Subscription RBAC | Reason |
+|-----------|-------------------|--------|
+| `pilot` (end users) | None | Web app consumers — no Azure resource access needed |
+| `reviewer` (ARB board) | None | Sign off findings in UI — no Azure resource access needed |
+| `admin` (app admin) | None | CARI app admin ≠ Azure infrastructure admin |
+| Developer (engineering) | Contributor on `rg-arb-review-prod` only | Infra visibility, log access, Terraform runs |
+
+**Entra ID directory roles — all app users:**
+
+| User Type | Directory Role | Reason |
+|-----------|---------------|--------|
+| All app users | None | Cloud-only accounts; no directory management required |
+| Subscription owner | User Administrator (existing) | Creates test users and assigns groups — not a test account |
+
+**Where access is actually enforced:**
+
+| User Type | Access Control Layer | Mechanism |
+|-----------|---------------------|------------|
+| `pilot` | SWA custom role `pilot` | Azure Portal → SWA → Role Management invitation |
+| `reviewer` | SWA custom role `reviewer` | Azure Portal → SWA → Role Management invitation |
+| `admin` | SWA custom role `admin` | Azure Portal → SWA → Role Management invitation |
+| (future) | Entra app roles `ARB.User`, `ARB.Reviewer`, `ARB.Admin` | App registration app roles + group assignment (Phase 3) |
+
+Assigning `Reader`, `Contributor`, or any subscription RBAC role to app users would grant access to storage accounts, Function Apps, Key Vault, and AI services — violating least-privilege. Do not do this.
+
+**Infrastructure admin (subscription owner only):**
+
+| Role | Scope |
+|------|-------|
+| Owner / Contributor | `rg-arb-review-prod` resource group |
+| Key Vault Secrets Officer | `kv-arb-review-prod` |
+| User Administrator (Entra) | Tenant (to invite pilot users and manage groups) |
+
 ## Related Documents
 
 - [Solution Plan](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-foundry-agents-solution-plan.md) — Architecture decisions and cost model
