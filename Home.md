@@ -79,6 +79,29 @@ docs/
 
 ---
 
+
+---
+
+## Pilot Access Model
+
+CARI uses three roles enforced by Azure Static Web Apps custom role invitations — no custom auth code required.
+
+| Role | Who | How to get access |
+|------|-----|-------------------|
+| `pilot` | Architects, pre-sales, cloud consultants | Invitation email from Azure Portal → SWA Role Management |
+| `reviewer` | ARB board members, senior architects | Invitation email from Azure Portal → SWA Role Management |
+| `admin` | Solution owner | `CARI-Admin` Entra group membership |
+| Developer | Engineering team | GitHub org membership + Azure RBAC Contributor on `Azure-Review-Checklists-RG` |
+
+**Invitation steps (admin only):**
+1. Azure Portal → Static Web Apps (`swa-arb-review-prod`) → **Role Management**
+2. Click **Invite** → enter email → select `pilot` or `reviewer` → set 90-day expiry
+3. User clicks the emailed link → instantly authenticated and role-assigned
+
+Full role matrix, route access, and evolution path to production Entra groups: [PRD Section 9.10](PRD-Cloud-Architecture-Review-Intelligence#910-user-authentication-architecture-v12--m-03)
+
+**Pilot feedback:** Open a [GitHub Discussion](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/discussions) with label `cari-pilot-feedback`.
+
 ## Related Documents
 
 - [Solution Plan](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-foundry-agents-solution-plan.md) — Architecture decisions and cost model

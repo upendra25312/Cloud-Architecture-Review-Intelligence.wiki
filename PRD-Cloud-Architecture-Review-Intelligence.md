@@ -1255,6 +1255,73 @@ CARI's current auth posture and the Phase 3 evolution path are explicitly docume
 | FR-AUTH-004 | System SHALL enforce reviewer-role separation: only the review owner may change the overall recommendation; team members may accept/reject individual findings | Phase 3 — Q3 2026 |
 | FR-AUTH-005 | Admin Dashboard (Section 6.8) SHALL be restricted to users with the `CARI-Admin` Entra group membership claim | Phase 3 — Q3 2026 |
 
+
+**Pilot Phase Role Model (v1.3 — May 2026):**
+
+For the pilot phase, CARI uses Azure Static Web Apps built-in custom role invitations to enforce a 3-role access model. No custom auth code or Entra group provisioning is required for the pilot. Roles are assigned per-user via Azure Portal → Static Web Apps → Role Management.
+
+**Three defined roles:**
+
+| Role | SWA Role Name | Who | Intended Access |
+|------|--------------|-----|----------------|
+| End User (Architect) | `pilot` | Invited architects, pre-sales, cloud consultants | Upload documents, run reviews, view own findings, export PDF |
+| ARB Reviewer | `reviewer` | ARB board members, senior architects | All `pilot` access + accept/reject/sign-off on findings |
+| Administrator | `admin` | Solution owner (1–2 people) | All access including `/admin/*` dashboard |
+| Developer | GitHub + Azure RBAC (not a SWA role) | Engineering team | GitHub org membership + Azure RBAC Contributor on `Azure-Review-Checklists-RG` |
+
+**Route access matrix:**
+
+| Route / Endpoint | Unauthenticated | `pilot` | `reviewer` | `admin` |
+|-----------------|:--------------:|:-------:|:----------:|:-------:|
+| `/` (home page) | ✅ | ✅ | ✅ | ✅ |
+| `/arb` (upload + new review) | Redirect to login | ✅ | ✅ | ✅ |
+| `/arb/[id]` (review findings) | ❌ | ✅ (own) | ✅ (all) | ✅ |
+| `POST /api/reviews` | ❌ | ✅ | ✅ | ✅ |
+| `GET /api/reviews/*` | ❌ | ✅ (own) | ✅ | ✅ |
+| `POST /api/reviews/*/run-review` | ❌ | ✅ | ✅ | ✅ |
+| `POST /api/reviews/*/findings/*/state` | ❌ | ❌ | ✅ | ✅ |
+| `POST /api/reviews/*/approve` | ❌ | ❌ | ✅ | ✅ |
+| `GET /api/reviews/*/export` | ❌ | ✅ (own) | ✅ | ✅ |
+| `GET /api/health` | ✅ (401 = running) | ✅ | ✅ | ✅ |
+| `/admin/*` | ❌ | ❌ | ❌ | ✅ |
+| `GET /api/admin/*` | ❌ | ❌ | ❌ | ✅ |
+
+**Invitation workflow (zero code, Azure Portal only):**
+
+1. Azure Portal → Static Web Apps (`swa-arb-review-prod`) → **Role Management**
+2. Click **Invite** → enter user's email → select role (`pilot` or `reviewer`) → set expiry (recommend 90 days for pilot)
+3. User receives invitation email → clicks the link → authenticated and role-assigned in one step via their Microsoft account
+4. For `admin` role: managed via `CARI-Admin` Entra group (see FR-AUTH-005)
+
+**Developer access (separate from SWA roles):**
+
+- **GitHub:** Organization membership + Write access to `Cloud-Architecture-Review-Intelligence` repo → enables GitHub Actions OIDC CI/CD pipelines
+- **Azure:** Contributor role on `Azure-Review-Checklists-RG` resource group → enables infra visibility, log access, and Terraform plan/apply runs
+
+**Feedback collection (pilot phase):**
+
+- GitHub Discussions in the repo (label: `cari-pilot-feedback`) for structured asynchronous feedback from pilot users
+- Issue template for bug reports; Discussion for feature suggestions and experience feedback
+
+**Evolution path to production (Phase 3):**
+
+Replace per-user invitations with Entra group-based auto-assignment (implements FR-AUTH-004/005):
+
+| SWA Pilot Role | Production Entra Group | Phase |
+|---------------|----------------------|-------|
+| `pilot` | `CARI-Users` | Phase 3 — Q3 2026 |
+| `reviewer` | `CARI-Reviewers` | Phase 3 — Q3 2026 |
+| `admin` | `CARI-Admin` | FR-AUTH-005 (already defined) |
+
+**Additional functional requirements (v1.3):**
+
+| Req ID | Requirement | Status |
+|--------|------------|--------|
+| FR-AUTH-006 | System SHALL enforce a `pilot` role for end-user access — required for `/arb` routes and `POST /api/reviews` | Pilot phase |
+| FR-AUTH-007 | System SHALL enforce a `reviewer` role for all finding state-transition endpoints (`accept`, `reject`, `escalate`, `approve`) | Pilot phase |
+| FR-AUTH-008 | Finding state-transition endpoints SHALL perform server-side role verification via the `x-ms-client-principal` header decoded role claims | Pilot phase |
+| FR-AUTH-009 | System SHALL provide a mechanism for pilot users to submit structured feedback via GitHub Discussions labelled `cari-pilot-feedback` | Pilot phase |
+
 **Auth does NOT include (explicitly out of scope):**
 - Custom RBAC management UI — Entra group membership is managed in the Microsoft 365 admin center
 - Multi-tenant support — CARI is deployed per-organization in the organization's own Azure subscription
