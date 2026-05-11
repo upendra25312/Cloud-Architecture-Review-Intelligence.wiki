@@ -12,7 +12,8 @@ Welcome to the implementation guide for the **Cloud Architecture Review Intellig
 | API | 22 Azure Functions on Consumption Y1 | Zero fixed cost |
 | AI Review | Azure AI Foundry Agents API (gpt-4.1-mini) | ~$4–15/month at typical load |
 | Document Extraction | Azure Document Intelligence F0 | Free 500 pages/month |
-| Diagram Analysis | Azure AI Vision S1 | Free 5,000 transactions/month |
+| Diagram Analysis | Azure AI Vision S1 + multimodal visual review | Free 5,000 Vision transactions/month; model usage varies by volume |
+| Office Renderer | Azure Container Apps Consumption + ACR Basic | Scale-to-zero renderer for DOCX/PPTX/XLSX native shapes |
 | Knowledge Search | Azure AI Search (Free) | Silent fallback semantic → simple |
 | Storage | Azure Blob + Table Storage (LRS) | Job tracking, file storage |
 | Auth | Managed Identity everywhere | Zero API keys in code |
@@ -35,6 +36,7 @@ Follow these steps **in order**. Each step has a gate check before proceeding.
 | [Step 3](Step-3-Code-Migration) | Code Migration (Agents API + Managed Identity) | 1–2 days |
 | [Step 4](Step-4-Foundry-Agent-Setup) | Create Foundry Agent & Knowledge Files | 1 hour |
 | [Step 5](Step-5-Deploy-and-Validate) | Deploy & Validate (38-item scorecard) | 1 day |
+| [Visual Evidence](Visual-Evidence-Preprocessor-and-Office-Renderer) | Visual evidence pre-processor and Office renderer operations | Reference |
 
 ---
 
@@ -63,6 +65,8 @@ api/
       arb-foundry-agent.js   ← AI review engine (modify in Step 3)
       arb-search.js          ← AI Search client (modify in Step 3)
       arb-review-store.js    ← Document extraction (modify in Step 3)
+services/
+  office-renderer/     ← LibreOffice/Poppler renderer for Office native-shape fallback
 frontend/              ← Next.js app (deploy in Step 5)
 docs/
   architecture/
@@ -76,6 +80,24 @@ docs/
 ## Product Requirements Document
 
 [**PRD — Cloud Architecture Review Intelligence v1.2**](PRD-Cloud-Architecture-Review-Intelligence) — Full product requirements: personas, functional requirements, AI agent architecture, Computer Vision, Foundry Model Router, AI Evaluation Framework (Evals), cost model, roadmap, risks. v1.2 incorporates all audit findings: C-01 Vision IaC, C-02 Model Router preview risk, C-03 rule count fix (16 rules), Admin Dashboard, Rate Limiting, auth architecture, PDF export spec, expanded eval corpus.
+
+---
+
+## Current Visual Evidence Implementation
+
+CARI now runs a visual evidence pre-processor before `cari-arb-review-agent`.
+
+Supported visual paths:
+
+- PDF figures from Azure Document Intelligence layout figure extraction
+- PDF page-render fallback for full-page or diagram-heavy architecture documents
+- Office embedded media from DOCX, PPTX, and XLSX packages
+- Office native-shape rendering fallback through the CARI Office Renderer
+- Standalone image uploads such as PNG, JPG, JPEG, WEBP, GIF, BMP, TIFF, and SVG
+
+The review model stores text/table evidence in `evidenceFacts[]` and diagram-derived facts in `visualEvidence[]`. Any ARB finding based on a diagram, screenshot, rendered slide, chart, or image must cite a `visualEvidenceId`.
+
+See [Visual Evidence Pre-processor and Office Renderer](Visual-Evidence-Preprocessor-and-Office-Renderer).
 
 ---
 
@@ -149,4 +171,5 @@ Assigning `Reader`, `Contributor`, or any subscription RBAC role to app users wo
 - [Solution Plan](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-foundry-agents-solution-plan.md) — Architecture decisions and cost model
 - [Implementation & Test Guide](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-implementation-test-validation-guide.md) — Full 38-item test scorecard
 - [Terraform Infrastructure](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/tree/main/infrastructure/terraform) — IaC source code
+- [Visual Evidence Pre-processor and Office Renderer](Visual-Evidence-Preprocessor-and-Office-Renderer) — Current visual extraction, renderer, and deployment runbook
 - [PRD Audit Report v1.1](PRD-Audit-Report) — Expert team audit: 3 Critical findings, 8 Major findings, Pass with Conditions verdict
