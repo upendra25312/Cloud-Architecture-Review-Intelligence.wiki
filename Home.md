@@ -143,6 +143,25 @@ Automatic synchronization between findings and remediation actions eliminates ma
 | [Step 3](Step-3-Code-Migration) | Code Migration (Agents API + Managed Identity) | 1-2 days |
 | [Step 4](Step-4-Foundry-Agent-Setup) | Create Foundry Agent & Knowledge Files | 1 hour |
 | [Step 5](Step-5-Deploy-and-Validate) | Deploy & Validate | 1 day |
+| [AZD Plan](AZD-Up-Down-Deployment-Plan) | Target `azd up` / `azd down` deployment path | Implementation plan |
+
+### Single-Command Deployment Target
+
+CARI is being prepared for a cloud-engineer-friendly Azure Developer CLI deployment path:
+
+```bash
+azd up
+```
+
+and non-production teardown path:
+
+```bash
+azd down --purge
+```
+
+The AZD plan covers prerequisites, Terraform changes, `azure.yaml`, deployment hooks, app setting synchronization, Foundry agent setup, validation gates, and teardown guidance.
+
+See [CARI AZD Up / Down Deployment Plan](AZD-Up-Down-Deployment-Plan).
 
 ### Quick Start
 
@@ -253,6 +272,7 @@ Cloud-Architecture-Review-Intelligence/
 | [README](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/README.md) | Repository overview |
 | [Architecture](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/ARCHITECTURE.md) | Detailed architecture |
 | [Solution Plan](https://github.com/upendra25312/Cloud-Architecture-Review-Intelligence/blob/main/docs/arb-foundry-agents-solution-plan.md) | Architecture decisions |
+| [AZD Up / Down Deployment Plan](AZD-Up-Down-Deployment-Plan) | Engineer runbook for target single-command deployment |
 | [PRD](PRD-Cloud-Architecture-Review-Intelligence) | Product requirements |
 | [Visual Evidence](Visual-Evidence-Preprocessor-and-Office-Renderer) | Visual extraction guide |
 
